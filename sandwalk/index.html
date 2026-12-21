@@ -439,10 +439,16 @@ function renderTerrain(lv) {
 // ---------------------------------------------------------------------------
 // Game state
 // ---------------------------------------------------------------------------
+// localStorage can be missing or throw (sandboxed iframes, blocked storage);
+// the game then runs without remembering the best score.
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
 const game = {
   state: 'title', time: 0, score: 0, levelStartScore: 0, shake: 0, deathT: 0, cause: null,
-  best: +(localStorage.getItem('sandwalk.best') || 0),
-  bestLevel: +(localStorage.getItem('sandwalk.bestLevel') || 1),
+  best: +(store.get('sandwalk.best') || 0),
+  bestLevel: +(store.get('sandwalk.bestLevel') || 1),
 };
 let LV, player, worms, thumpers, footprints, rings, particles, floaters, seismo, camX = 0;
 
@@ -650,8 +656,8 @@ function winLevel() {
   showOverlay();
 }
 function saveBest(level) {
-  if (game.score > game.best) { game.best = game.score; localStorage.setItem('sandwalk.best', game.best); }
-  if (level > game.bestLevel) { game.bestLevel = level; localStorage.setItem('sandwalk.bestLevel', level); }
+  if (game.score > game.best) { game.best = game.score; store.set('sandwalk.best', game.best); }
+  if (level > game.bestLevel) { game.bestLevel = level; store.set('sandwalk.bestLevel', level); }
 }
 
 // ---------------------------------------------------------------------------
