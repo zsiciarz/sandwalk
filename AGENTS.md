@@ -11,6 +11,7 @@ Keep the content inspired by the books with original names and art. Don't use na
 ## Running and testing
 
 - No build step, dependencies or package manager. Each game is one self-contained HTML file (inline CSS and JS, all audio synthesized with Web Audio). Open it directly in a browser.
+- The site is served by GitHub Pages from the repo root. The root `index.html` only redirects to `sandwalk/index.html`; turn it into a menu once there is a second game.
 - There is no test suite. Verify changes with the `try-game` skill (`.claude/skills/try-game/`; agents without skill support can follow its `SKILL.md` directly): it plays the page in headless Firefox through Playwright (pinned to 1.64.0; install its browser once with `uvx playwright@1.64.0 install firefox`), checks gameplay, takes screenshots and measures sound levels. Quick check: `uvx --with playwright==1.64.0 python .claude/skills/try-game/scripts/smoke.py <scratchpad>/shots`.
 - `window.__sandwalk` is the page's test hook. Keep it in step with the skill's scripts when renaming game internals.
 
