@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Sandwalk works</title>
+<style>
+  :root {
+    --bg: #f7efe0; --fg: #2b1d12; --muted: #6b5640; --panel: #efe2c9; --band: #f7efe0;
+    --accent: #b4532a; --hot-bg: #f6d9c2; --rule: rgba(43,29,18,.18);
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1a120b; --fg: #f3e3c3; --muted: #cdb48a; --panel: #2b1d12; --band: #1a120b;
+      --accent: #f0a050; --hot-bg: #4a2a14; --rule: rgba(243,227,195,.18);
+    }
+  }
+  html { background: var(--bg); color: var(--fg); }
+  body { margin: 0 auto; max-width: 820px; padding: 32px 20px 64px;
+    font: 17px/1.6 Georgia, "Times New Roman", serif; }
+  h1 { font-size: 40px; letter-spacing: .08em; font-weight: normal; margin: 0 0 4px; color: var(--accent); }
+  h2 { font-size: 24px; font-weight: normal; margin: 48px 0 8px; padding-top: 16px; border-top: 1px solid var(--rule); }
+  .lede { font-style: italic; color: var(--muted); margin-top: 0; }
+  a { color: var(--accent); }
+  code { font: 14.5px ui-monospace, Menlo, Consolas, monospace; background: var(--panel);
+    padding: 1px 5px; border-radius: 4px; }
+  figure { margin: 24px 0; }
+  figure svg, figure img { display: block; width: 100%; height: auto; }
+  figcaption { font-size: 14.5px; color: var(--muted); margin-top: 8px; font-style: italic; }
+  ol.callouts { font-size: 15px; columns: 2; column-gap: 32px; padding-left: 22px; margin: 12px 0 0; }
+  ol.callouts li { break-inside: avoid; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: normal; color: var(--muted); }
+  nav ol { columns: 2; font-size: 15.5px; padding-left: 22px; }
+  footer { margin-top: 56px; font-size: 14px; color: var(--muted); }
+
+  /* diagram styles */
+  svg text { font-family: Georgia, "Times New Roman", serif; font-size: 13px; fill: currentColor; }
+  svg .s { font-size: 11.5px; fill: var(--muted); }
+  svg .b { font-weight: bold; }
+  svg .m { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
+  svg .box { fill: var(--panel); stroke: currentColor; stroke-width: 1.2; }
+  svg .band { fill: var(--band); stroke: currentColor; stroke-opacity: .5; stroke-width: 1; }
+  svg .hot { fill: var(--hot-bg); stroke: var(--accent); stroke-width: 2; }
+  svg .ln { fill: none; stroke: currentColor; stroke-width: 1.4; }
+  svg .lnh { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+  svg .faint { stroke-opacity: .3; }
+  svg .dash { stroke-dasharray: 5 4; }
+  svg .ht { fill: var(--accent); }
+  svg .num { fill: #fff; font-weight: bold; font-size: 14px; }
+  svg .pin { fill: #b4532a; stroke: #fff; stroke-width: 2; }
+  @media (max-width: 600px) { ol.callouts, nav ol { columns: 1; } }
+</style>
+</head>
+<body>
+
+<h1>How Sandwalk works</h1>
+<p class="lede">A tour of the game's code for readers who haven't built a browser game before.</p>
+<p>
+  <a href="../sandwalk/index.html">Play the game</a> ·
+  <a href="https://github.com/zsiciarz/sandwalk/blob/main/sandwalk/index.html">Read the source</a>
+</p>
+
+<p>
+  Sandwalk is one file, <code>sandwalk/index.html</code>, about a thousand lines long. There are
+  no libraries, image files or sound files: the browser draws every picture and synthesizes every
+  sound while you play. This page walks through how that file is put together, from the outside in.
+</p>
+
+<nav>
+  <ol>
+    <li><a href="#screen">What's on the screen</a></li>
+    <li><a href="#file">One file, three languages</a></li>
+    <li><a href="#loop">The game loop</a></li>
+    <li><a href="#states">Game states</a></li>
+    <li><a href="#world">The world is a grid</a></li>
+    <li><a href="#noise">Footsteps, noise and worms</a></li>
+    <li><a href="#rhythm">Measuring rhythm</a></li>
+    <li><a href="#draw">Drawing a frame</a></li>
+    <li><a href="#sound">Sound from scratch</a></li>
+    <li><a href="#tuning">Where to change the feel</a></li>
+  </ol>
+</nav>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="screen">1. What's on the screen</h2>
+<p>
+  Everything below refers to things you can see while playing. In this moment the player has
+  fallen into a steady rhythm, and a worm has heard it.
+</p>
+<figure>
+  <svg viewBox="0 0 970 546" role="img"
+       aria-label="A game screenshot with numbered markers on the player, footprints, a hunting worm, rock, spice, drum sand, packed sand and the HUD panels">
+    <image href="screenshot.png" x="0" y="0" width="970" height="546"/>
+    <g>
+      <circle class="pin" cx="408" cy="306" r="14"/><text class="num" x="408" y="311" text-anchor="middle">1</text>
+      <circle class="pin" cx="110" cy="246" r="14"/><text class="num" x="110" y="251" text-anchor="middle">2</text>
+      <circle class="pin" cx="815" cy="150" r="14"/><text class="num" x="815" y="155" text-anchor="middle">3</text>
+      <circle class="pin" cx="580" cy="110" r="14"/><text class="num" x="580" y="115" text-anchor="middle">4</text>
+      <circle class="pin" cx="760" cy="320" r="14"/><text class="num" x="760" y="325" text-anchor="middle">5</text>
+      <circle class="pin" cx="205" cy="95" r="14"/><text class="num" x="205" y="100" text-anchor="middle">6</text>
+      <circle class="pin" cx="245" cy="212" r="14"/><text class="num" x="245" y="217" text-anchor="middle">7</text>
+      <circle class="pin" cx="220" cy="54" r="14"/><text class="num" x="220" y="59" text-anchor="middle">8</text>
+      <circle class="pin" cx="870" cy="54" r="14"/><text class="num" x="870" y="59" text-anchor="middle">9</text>
+      <circle class="pin" cx="250" cy="462" r="14"/><text class="num" x="250" y="467" text-anchor="middle">10</text>
+      <circle class="pin" cx="790" cy="476" r="14"/><text class="num" x="790" y="481" text-anchor="middle">11</text>
+    </g>
+  </svg>
+  <figcaption>A worm hunting the player, its trail curving around a rock.</figcaption>
+  <ol class="callouts">
+    <li>You, seen from above.</li>
+    <li>Your footprints, and ripples showing how loud each step was.</li>
+    <li>A hunting worm: the ridge of sand it pushes up (wormsign).</li>
+    <li>Rock. Safe ground that worms can't cross.</li>
+    <li>Spice. Slow to walk through, but every square of it is worth 10 points.</li>
+    <li>Drum sand. Booms loudly whatever your pace.</li>
+    <li>Packed sand. Quieter and a little faster.</li>
+    <li>Water left, and thumpers still in your pack.</li>
+    <li>How interested the most alert worm is. The tick marks the point where it starts hunting.</li>
+    <li>Seismograph of the last 5 seconds, and how rhythmic your steps are.</li>
+    <li>Minimap of the whole crossing.</li>
+  </ol>
+</figure>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="file">2. One file, three languages</h2>
+<p>
+  A web page can hold three kinds of content, and Sandwalk uses all three. <b>HTML</b> declares
+  the page's elements. The most important is a <code>&lt;canvas&gt;</code>: a blank 960 × 540
+  drawing surface that the game repaints constantly. <b>CSS</b> styles the menus and scales the
+  game to fit the window. <b>JavaScript</b> is the game itself, split into sections marked by
+  banner comments.
+</p>
+<p>
+  The script leans on features every modern browser has built in, so nothing needs installing.
+</p>
+<figure>
+  <svg viewBox="0 0 780 352" role="img"
+       aria-label="The single HTML file contains HTML, CSS and a JavaScript program; the program draws with Canvas 2D, plays sound with Web Audio, saves scores in localStorage, and is driven by requestAnimationFrame and input events">
+    <defs>
+      <marker id="f1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+      </marker>
+    </defs>
+    <rect class="box" x="16" y="16" width="420" height="328" rx="8"/>
+    <text class="m b" x="30" y="40">sandwalk/index.html</text>
+    <rect class="band" x="30" y="54" width="392" height="48" rx="5"/>
+    <text class="b" x="44" y="74">HTML</text>
+    <text class="s" x="44" y="92">a canvas to draw on, a menu overlay, a thumper button</text>
+    <rect class="band" x="30" y="110" width="392" height="48" rx="5"/>
+    <text class="b" x="44" y="130">CSS</text>
+    <text class="s" x="44" y="148">colours, layout, scaling the game to fit the window</text>
+    <rect class="band" x="30" y="166" width="392" height="164" rx="5"/>
+    <text class="b" x="44" y="186">JavaScript, in sections</text>
+    <text class="s" x="44" y="208">Constants</text>
+    <text class="s" x="44" y="225">Rhythm detection</text>
+    <text class="s" x="44" y="242">Audio</text>
+    <text class="s" x="44" y="259">Canvas setup</text>
+    <text class="s" x="44" y="276">Level generation</text>
+    <text class="s" x="44" y="293">Terrain pre-rendering</text>
+    <text class="s" x="44" y="310">Game state</text>
+    <text class="s" x="230" y="208">Overlay screens</text>
+    <text class="s" x="230" y="225">Actions</text>
+    <text class="s" x="230" y="242">Update</text>
+    <text class="s" x="230" y="259">Render</text>
+    <text class="s" x="230" y="276">Input</text>
+    <text class="s" x="230" y="293">Main loop</text>
+
+    <text class="s" x="540" y="20">built into the browser</text>
+    <rect class="box" x="540" y="30" width="224" height="48" rx="6"/>
+    <text class="b" x="552" y="50">Canvas 2D</text><text class="s" x="552" y="68">draws shapes and images</text>
+    <rect class="box" x="540" y="92" width="224" height="48" rx="6"/>
+    <text class="b" x="552" y="112">Web Audio</text><text class="s" x="552" y="130">synthesizes sound</text>
+    <rect class="box" x="540" y="154" width="224" height="48" rx="6"/>
+    <text class="b" x="552" y="174">localStorage</text><text class="s" x="552" y="192">small per-site storage</text>
+    <rect class="box" x="540" y="216" width="224" height="48" rx="6"/>
+    <text class="b" x="552" y="236">requestAnimationFrame</text><text class="s" x="552" y="254">runs code before each screen refresh</text>
+    <rect class="box" x="540" y="278" width="224" height="48" rx="6"/>
+    <text class="b" x="552" y="298">Keyboard and touch events</text><text class="s" x="552" y="316">keydown, pointerdown</text>
+
+    <line class="ln" x1="436" y1="54" x2="538" y2="54" marker-end="url(#f1a)"/>
+    <text class="s" x="487" y="47" text-anchor="middle">draws with</text>
+    <line class="ln" x1="436" y1="116" x2="538" y2="116" marker-end="url(#f1a)"/>
+    <text class="s" x="487" y="109" text-anchor="middle">plays sound via</text>
+    <line class="ln" x1="436" y1="178" x2="538" y2="178" marker-end="url(#f1a)"/>
+    <text class="s" x="487" y="171" text-anchor="middle">saves best score</text>
+    <line class="ln" x1="540" y1="240" x2="438" y2="240" marker-end="url(#f1a)"/>
+    <text class="s" x="487" y="233" text-anchor="middle">calls ~60× a second</text>
+    <line class="ln" x1="540" y1="302" x2="438" y2="302" marker-end="url(#f1a)"/>
+    <text class="s" x="487" y="295" text-anchor="middle">key presses, taps</text>
+  </svg>
+  <figcaption>The file holds the whole game. The arrows show which way each conversation with the browser goes: the game draws, plays and saves, and the browser calls the game back on every frame and every input.</figcaption>
+</figure>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="loop">3. The game loop</h2>
+<p>
+  A web form sits still until you click something. A game can't: worms keep moving and water keeps
+  draining whether you press a key or not. So the game asks the browser to call its
+  <code>frame()</code> function before every screen refresh, usually 60 times a second.
+</p>
+<p>
+  Each call does two things. <code>update(dt)</code> moves the simulation forward, and
+  <code>render()</code> paints the result. <code>dt</code> is how many seconds have passed since
+  the previous frame. Every speed is multiplied by it, so a worm covers the same ground per second
+  on a fast computer and a slow one.
+</p>
+<figure>
+  <svg viewBox="0 0 780 244" role="img"
+       aria-label="The game loop: screen refresh calls frame, which measures dt, then update and render run, then requestAnimationFrame asks for the next refresh; key presses are handled between frames">
+    <defs>
+      <marker id="f2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+      </marker>
+    </defs>
+    <rect class="box dash" x="390" y="14" width="370" height="52" rx="6"/>
+    <text class="b" x="575" y="36" text-anchor="middle">Key press or tap → tryStep()</text>
+    <text class="s" x="575" y="54" text-anchor="middle">handled the moment it happens, between frames</text>
+    <line class="ln dash" x1="489" y1="66" x2="489" y2="108" marker-end="url(#f2a)"/>
+    <text class="s" x="497" y="92">changes what the next update sees</text>
+
+    <rect class="box" x="16" y="110" width="170" height="64" rx="6"/>
+    <text class="b" x="101" y="136" text-anchor="middle">Screen refresh</text>
+    <text class="s" x="101" y="156" text-anchor="middle">browser calls frame(now)</text>
+    <rect class="box" x="210" y="110" width="170" height="64" rx="6"/>
+    <text class="m b" x="295" y="136" text-anchor="middle">frame(now)</text>
+    <text class="s" x="295" y="154" text-anchor="middle">dt = seconds since the</text>
+    <text class="s" x="295" y="168" text-anchor="middle">last frame (about 1/60)</text>
+    <rect class="box" x="404" y="110" width="170" height="64" rx="6"/>
+    <text class="m b" x="489" y="136" text-anchor="middle">update(dt)</text>
+    <text class="s" x="489" y="154" text-anchor="middle">worms move, water drains,</text>
+    <text class="s" x="489" y="168" text-anchor="middle">thumpers beat</text>
+    <rect class="box" x="598" y="110" width="170" height="64" rx="6"/>
+    <text class="m b" x="683" y="136" text-anchor="middle">render()</text>
+    <text class="s" x="683" y="156" text-anchor="middle">paint the whole picture</text>
+
+    <line class="ln" x1="186" y1="142" x2="208" y2="142" marker-end="url(#f2a)"/>
+    <line class="ln" x1="380" y1="142" x2="402" y2="142" marker-end="url(#f2a)"/>
+    <line class="ln" x1="574" y1="142" x2="596" y2="142" marker-end="url(#f2a)"/>
+    <path class="ln" d="M683,174 V206 H101 V176" marker-end="url(#f2a)"/>
+    <text class="s" x="392" y="226" text-anchor="middle">requestAnimationFrame(frame): run again at the next refresh, about 16 ms later</text>
+  </svg>
+  <figcaption>The loop never stops, even on menus: there it keeps sand particles and other effects moving while the game logic waits.</figcaption>
+</figure>
+<p>
+  Input doesn't wait for the loop. When you press a key, the browser runs the game's
+  <code>keydown</code> handler straight away, which calls <code>tryStep()</code>. The step
+  happens at that instant, so its timing is exact, and the next <code>update</code> and
+  <code>render</code> simply see the new position. Holding a key down does nothing: the handler
+  ignores the browser's automatic key repeats, because every step has to be deliberate.
+</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="states">4. Game states</h2>
+<p>
+  The variable <code>game.state</code> records which screen you're on. The menus between levels
+  are plain HTML laid over the canvas by <code>showOverlay()</code>, and pressing Enter or a
+  button calls <code>advance()</code> to move to the next state.
+</p>
+<figure>
+  <svg viewBox="0 0 780 318" role="img"
+       aria-label="State diagram: title to intro to play; play to paused and back; play to won then to the next level's intro; play to dying to dead, and dead back to play on the same map">
+    <defs>
+      <marker id="f3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+      </marker>
+    </defs>
+    <rect class="box" x="20" y="145" width="120" height="40" rx="20"/><text class="m" x="80" y="170" text-anchor="middle">title</text>
+    <rect class="box" x="200" y="145" width="120" height="40" rx="20"/><text class="m" x="260" y="170" text-anchor="middle">intro</text>
+    <rect class="hot" x="400" y="145" width="120" height="40" rx="20"/><text class="m b" x="460" y="170" text-anchor="middle">play</text>
+    <rect class="box" x="620" y="145" width="120" height="40" rx="20"/><text class="m" x="680" y="170" text-anchor="middle">won</text>
+    <rect class="box" x="400" y="46" width="120" height="40" rx="20"/><text class="m" x="460" y="71" text-anchor="middle">paused</text>
+    <rect class="hot" x="400" y="262" width="120" height="40" rx="20"/><text class="m b" x="460" y="287" text-anchor="middle">dying</text>
+    <rect class="box" x="180" y="262" width="120" height="40" rx="20"/><text class="m" x="240" y="287" text-anchor="middle">dead</text>
+
+    <line class="ln" x1="140" y1="165" x2="198" y2="165" marker-end="url(#f3a)"/>
+    <text class="s" x="170" y="157" text-anchor="middle">BEGIN</text>
+    <line class="ln" x1="320" y1="165" x2="398" y2="165" marker-end="url(#f3a)"/>
+    <text class="s" x="360" y="157" text-anchor="middle">WALK</text>
+    <line class="ln" x1="520" y1="165" x2="618" y2="165" marker-end="url(#f3a)"/>
+    <text class="s" x="570" y="157" text-anchor="middle">far rocks</text>
+    <path class="ln" d="M680,145 V24 H260 V143" marker-end="url(#f3a)"/>
+    <text class="s" x="470" y="17" text-anchor="middle">NEXT CROSSING: a new, harder level</text>
+    <line class="ln" x1="445" y1="145" x2="445" y2="88" marker-end="url(#f3a)"/>
+    <text class="s" x="437" y="120" text-anchor="end">P, Esc, window loses focus</text>
+    <line class="ln" x1="475" y1="86" x2="475" y2="143" marker-end="url(#f3a)"/>
+    <text class="s" x="483" y="120">P, Esc, Enter, RESUME</text>
+    <line class="ln" x1="460" y1="185" x2="460" y2="260" marker-end="url(#f3a)"/>
+    <text class="s" x="468" y="228">eaten, or water runs out</text>
+    <line class="ln" x1="400" y1="282" x2="302" y2="282" marker-end="url(#f3a)"/>
+    <text class="s" x="350" y="274" text-anchor="middle">a moment later</text>
+    <path class="ln" d="M240,262 V222 H430 V187" marker-end="url(#f3a)"/>
+    <text class="s" x="335" y="215" text-anchor="middle">TRY AGAIN, same map</text>
+  </svg>
+  <figcaption>Game logic only runs in the two highlighted states. Pausing freezes the worms and your water; R restarts the current level from inside <code>play</code>.</figcaption>
+</figure>
+<p>
+  <code>dying</code> exists so the worm's mouth can rise out of the sand and the roar can play
+  before the "game over" menu covers the screen.
+</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="world">5. The world is a grid</h2>
+<p>
+  Under the pretty sand, each level is just a table of numbers: one number per 30-pixel square,
+  saying whether that square is soft sand, packed sand, drum sand, spice or rock. Whenever the
+  game needs to know what's underfoot, it asks <code>cellAt(x, y)</code>, which looks the point
+  up in that table. Anything outside the map counts as rock, so neither you nor the worms can
+  leave.
+</p>
+<p>
+  <code>buildLevel(n)</code> fills the table by scattering random blobs of each terrain type. Its
+  random numbers come from a generator <i>seeded</i> with the level number, so level 3 is always
+  the same map, and a retry is a fair second attempt. Each level is longer than the last, with
+  more drum sand, more worms and a tighter water budget.
+</p>
+<figure>
+  <svg viewBox="0 0 760 500" role="img"
+       aria-label="Level 1 as a grid of 70 by 18 coloured cells, then the same level as painted by renderTerrain with smooth shapes, with the camera's screen-sized slice outlined">
+    <defs>
+      <marker id="f4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+      </marker>
+    </defs>
+    <text class="b" x="30" y="20">What the code stores: level 1 as 70 × 18 cells</text>
+    <g shape-rendering="crispEdges">
+      <rect x="30" y="30" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="30" width="360" height="10" fill="#dcaa66"/>
+      <rect x="430" y="30" width="60" height="10" fill="#f4dcae"/>
+      <rect x="490" y="30" width="160" height="10" fill="#dcaa66"/>
+      <rect x="650" y="30" width="10" height="10" fill="#f4dcae"/>
+      <rect x="660" y="30" width="20" height="10" fill="#dcaa66"/>
+      <rect x="680" y="30" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="40" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="40" width="120" height="10" fill="#dcaa66"/>
+      <rect x="190" y="40" width="30" height="10" fill="#93592f"/>
+      <rect x="220" y="40" width="210" height="10" fill="#dcaa66"/>
+      <rect x="430" y="40" width="70" height="10" fill="#f4dcae"/>
+      <rect x="500" y="40" width="130" height="10" fill="#dcaa66"/>
+      <rect x="630" y="40" width="50" height="10" fill="#f4dcae"/>
+      <rect x="680" y="40" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="50" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="50" width="120" height="10" fill="#dcaa66"/>
+      <rect x="190" y="50" width="30" height="10" fill="#93592f"/>
+      <rect x="220" y="50" width="150" height="10" fill="#dcaa66"/>
+      <rect x="370" y="50" width="10" height="10" fill="#6c5443"/>
+      <rect x="380" y="50" width="50" height="10" fill="#dcaa66"/>
+      <rect x="430" y="50" width="50" height="10" fill="#f4dcae"/>
+      <rect x="480" y="50" width="150" height="10" fill="#dcaa66"/>
+      <rect x="630" y="50" width="40" height="10" fill="#f4dcae"/>
+      <rect x="670" y="50" width="60" height="10" fill="#6c5443"/>
+      <rect x="30" y="60" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="60" width="130" height="10" fill="#dcaa66"/>
+      <rect x="190" y="60" width="30" height="10" fill="#93592f"/>
+      <rect x="220" y="60" width="80" height="10" fill="#dcaa66"/>
+      <rect x="300" y="60" width="10" height="10" fill="#f4dcae"/>
+      <rect x="310" y="60" width="10" height="10" fill="#dcaa66"/>
+      <rect x="320" y="60" width="30" height="10" fill="#f4dcae"/>
+      <rect x="350" y="60" width="30" height="10" fill="#6c5443"/>
+      <rect x="380" y="60" width="50" height="10" fill="#dcaa66"/>
+      <rect x="430" y="60" width="60" height="10" fill="#f4dcae"/>
+      <rect x="490" y="60" width="140" height="10" fill="#dcaa66"/>
+      <rect x="630" y="60" width="50" height="10" fill="#f4dcae"/>
+      <rect x="680" y="60" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="70" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="70" width="140" height="10" fill="#dcaa66"/>
+      <rect x="200" y="70" width="20" height="10" fill="#93592f"/>
+      <rect x="220" y="70" width="90" height="10" fill="#dcaa66"/>
+      <rect x="310" y="70" width="20" height="10" fill="#f4dcae"/>
+      <rect x="330" y="70" width="70" height="10" fill="#6c5443"/>
+      <rect x="400" y="70" width="30" height="10" fill="#dcaa66"/>
+      <rect x="430" y="70" width="30" height="10" fill="#f4dcae"/>
+      <rect x="460" y="70" width="40" height="10" fill="#93592f"/>
+      <rect x="500" y="70" width="120" height="10" fill="#dcaa66"/>
+      <rect x="620" y="70" width="20" height="10" fill="#c4521f"/>
+      <rect x="640" y="70" width="50" height="10" fill="#f4dcae"/>
+      <rect x="690" y="70" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="80" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="80" width="250" height="10" fill="#dcaa66"/>
+      <rect x="310" y="80" width="30" height="10" fill="#f4dcae"/>
+      <rect x="340" y="80" width="60" height="10" fill="#6c5443"/>
+      <rect x="400" y="80" width="50" height="10" fill="#dcaa66"/>
+      <rect x="450" y="80" width="60" height="10" fill="#93592f"/>
+      <rect x="510" y="80" width="110" height="10" fill="#dcaa66"/>
+      <rect x="620" y="80" width="20" height="10" fill="#c4521f"/>
+      <rect x="640" y="80" width="40" height="10" fill="#f4dcae"/>
+      <rect x="680" y="80" width="10" height="10" fill="#dcaa66"/>
+      <rect x="690" y="80" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="90" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="90" width="170" height="10" fill="#dcaa66"/>
+      <rect x="230" y="90" width="30" height="10" fill="#f4dcae"/>
+      <rect x="260" y="90" width="30" height="10" fill="#dcaa66"/>
+      <rect x="290" y="90" width="40" height="10" fill="#f4dcae"/>
+      <rect x="330" y="90" width="60" height="10" fill="#6c5443"/>
+      <rect x="390" y="90" width="30" height="10" fill="#c4521f"/>
+      <rect x="420" y="90" width="30" height="10" fill="#dcaa66"/>
+      <rect x="450" y="90" width="60" height="10" fill="#93592f"/>
+      <rect x="510" y="90" width="100" height="10" fill="#dcaa66"/>
+      <rect x="610" y="90" width="10" height="10" fill="#f4dcae"/>
+      <rect x="620" y="90" width="20" height="10" fill="#c4521f"/>
+      <rect x="640" y="90" width="10" height="10" fill="#f4dcae"/>
+      <rect x="650" y="90" width="20" height="10" fill="#dcaa66"/>
+      <rect x="670" y="90" width="10" height="10" fill="#f4dcae"/>
+      <rect x="680" y="90" width="10" height="10" fill="#dcaa66"/>
+      <rect x="690" y="90" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="100" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="100" width="160" height="10" fill="#dcaa66"/>
+      <rect x="230" y="100" width="40" height="10" fill="#f4dcae"/>
+      <rect x="270" y="100" width="40" height="10" fill="#dcaa66"/>
+      <rect x="310" y="100" width="20" height="10" fill="#f4dcae"/>
+      <rect x="330" y="100" width="60" height="10" fill="#6c5443"/>
+      <rect x="390" y="100" width="30" height="10" fill="#c4521f"/>
+      <rect x="420" y="100" width="20" height="10" fill="#dcaa66"/>
+      <rect x="440" y="100" width="10" height="10" fill="#f4dcae"/>
+      <rect x="450" y="100" width="70" height="10" fill="#93592f"/>
+      <rect x="520" y="100" width="90" height="10" fill="#dcaa66"/>
+      <rect x="610" y="100" width="10" height="10" fill="#f4dcae"/>
+      <rect x="620" y="100" width="10" height="10" fill="#dcaa66"/>
+      <rect x="630" y="100" width="10" height="10" fill="#f4dcae"/>
+      <rect x="640" y="100" width="10" height="10" fill="#dcaa66"/>
+      <rect x="650" y="100" width="10" height="10" fill="#f4dcae"/>
+      <rect x="660" y="100" width="30" height="10" fill="#dcaa66"/>
+      <rect x="690" y="100" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="110" width="50" height="10" fill="#6c5443"/>
+      <rect x="80" y="110" width="150" height="10" fill="#dcaa66"/>
+      <rect x="230" y="110" width="50" height="10" fill="#f4dcae"/>
+      <rect x="280" y="110" width="30" height="10" fill="#dcaa66"/>
+      <rect x="310" y="110" width="30" height="10" fill="#f4dcae"/>
+      <rect x="340" y="110" width="30" height="10" fill="#6c5443"/>
+      <rect x="370" y="110" width="20" height="10" fill="#f4dcae"/>
+      <rect x="390" y="110" width="10" height="10" fill="#dcaa66"/>
+      <rect x="400" y="110" width="10" height="10" fill="#c4521f"/>
+      <rect x="410" y="110" width="30" height="10" fill="#dcaa66"/>
+      <rect x="440" y="110" width="20" height="10" fill="#f4dcae"/>
+      <rect x="460" y="110" width="40" height="10" fill="#93592f"/>
+      <rect x="500" y="110" width="90" height="10" fill="#dcaa66"/>
+      <rect x="590" y="110" width="80" height="10" fill="#f4dcae"/>
+      <rect x="670" y="110" width="20" height="10" fill="#dcaa66"/>
+      <rect x="690" y="110" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="120" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="120" width="150" height="10" fill="#dcaa66"/>
+      <rect x="220" y="120" width="60" height="10" fill="#f4dcae"/>
+      <rect x="280" y="120" width="30" height="10" fill="#dcaa66"/>
+      <rect x="310" y="120" width="90" height="10" fill="#f4dcae"/>
+      <rect x="400" y="120" width="50" height="10" fill="#dcaa66"/>
+      <rect x="450" y="120" width="10" height="10" fill="#f4dcae"/>
+      <rect x="460" y="120" width="40" height="10" fill="#93592f"/>
+      <rect x="500" y="120" width="90" height="10" fill="#dcaa66"/>
+      <rect x="590" y="120" width="10" height="10" fill="#c4521f"/>
+      <rect x="600" y="120" width="70" height="10" fill="#f4dcae"/>
+      <rect x="670" y="120" width="10" height="10" fill="#dcaa66"/>
+      <rect x="680" y="120" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="130" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="130" width="160" height="10" fill="#dcaa66"/>
+      <rect x="220" y="130" width="60" height="10" fill="#f4dcae"/>
+      <rect x="280" y="130" width="30" height="10" fill="#dcaa66"/>
+      <rect x="310" y="130" width="10" height="10" fill="#f4dcae"/>
+      <rect x="320" y="130" width="10" height="10" fill="#dcaa66"/>
+      <rect x="330" y="130" width="50" height="10" fill="#f4dcae"/>
+      <rect x="380" y="130" width="20" height="10" fill="#c4521f"/>
+      <rect x="400" y="130" width="180" height="10" fill="#dcaa66"/>
+      <rect x="580" y="130" width="20" height="10" fill="#c4521f"/>
+      <rect x="600" y="130" width="80" height="10" fill="#f4dcae"/>
+      <rect x="680" y="130" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="140" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="140" width="270" height="10" fill="#dcaa66"/>
+      <rect x="330" y="140" width="40" height="10" fill="#f4dcae"/>
+      <rect x="370" y="140" width="40" height="10" fill="#c4521f"/>
+      <rect x="410" y="140" width="50" height="10" fill="#dcaa66"/>
+      <rect x="460" y="140" width="10" height="10" fill="#f4dcae"/>
+      <rect x="470" y="140" width="10" height="10" fill="#dcaa66"/>
+      <rect x="480" y="140" width="20" height="10" fill="#f4dcae"/>
+      <rect x="500" y="140" width="80" height="10" fill="#dcaa66"/>
+      <rect x="580" y="140" width="10" height="10" fill="#c4521f"/>
+      <rect x="590" y="140" width="90" height="10" fill="#f4dcae"/>
+      <rect x="680" y="140" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="150" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="150" width="270" height="10" fill="#dcaa66"/>
+      <rect x="330" y="150" width="40" height="10" fill="#f4dcae"/>
+      <rect x="370" y="150" width="30" height="10" fill="#c4521f"/>
+      <rect x="400" y="150" width="20" height="10" fill="#f4dcae"/>
+      <rect x="420" y="150" width="20" height="10" fill="#dcaa66"/>
+      <rect x="440" y="150" width="60" height="10" fill="#f4dcae"/>
+      <rect x="500" y="150" width="90" height="10" fill="#dcaa66"/>
+      <rect x="590" y="150" width="90" height="10" fill="#f4dcae"/>
+      <rect x="680" y="150" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="160" width="30" height="10" fill="#6c5443"/>
+      <rect x="60" y="160" width="260" height="10" fill="#dcaa66"/>
+      <rect x="320" y="160" width="10" height="10" fill="#f4dcae"/>
+      <rect x="330" y="160" width="10" height="10" fill="#dcaa66"/>
+      <rect x="340" y="160" width="70" height="10" fill="#f4dcae"/>
+      <rect x="410" y="160" width="20" height="10" fill="#dcaa66"/>
+      <rect x="430" y="160" width="10" height="10" fill="#f4dcae"/>
+      <rect x="440" y="160" width="10" height="10" fill="#dcaa66"/>
+      <rect x="450" y="160" width="60" height="10" fill="#f4dcae"/>
+      <rect x="510" y="160" width="70" height="10" fill="#dcaa66"/>
+      <rect x="580" y="160" width="10" height="10" fill="#f4dcae"/>
+      <rect x="590" y="160" width="10" height="10" fill="#dcaa66"/>
+      <rect x="600" y="160" width="80" height="10" fill="#f4dcae"/>
+      <rect x="680" y="160" width="50" height="10" fill="#6c5443"/>
+      <rect x="30" y="170" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="170" width="220" height="10" fill="#dcaa66"/>
+      <rect x="290" y="170" width="20" height="10" fill="#c4521f"/>
+      <rect x="310" y="170" width="30" height="10" fill="#dcaa66"/>
+      <rect x="340" y="170" width="70" height="10" fill="#f4dcae"/>
+      <rect x="410" y="170" width="30" height="10" fill="#dcaa66"/>
+      <rect x="440" y="170" width="70" height="10" fill="#f4dcae"/>
+      <rect x="510" y="170" width="70" height="10" fill="#dcaa66"/>
+      <rect x="580" y="170" width="80" height="10" fill="#f4dcae"/>
+      <rect x="660" y="170" width="30" height="10" fill="#dcaa66"/>
+      <rect x="690" y="170" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="180" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="180" width="220" height="10" fill="#dcaa66"/>
+      <rect x="290" y="180" width="20" height="10" fill="#c4521f"/>
+      <rect x="310" y="180" width="20" height="10" fill="#dcaa66"/>
+      <rect x="330" y="180" width="10" height="10" fill="#f4dcae"/>
+      <rect x="340" y="180" width="10" height="10" fill="#dcaa66"/>
+      <rect x="350" y="180" width="50" height="10" fill="#f4dcae"/>
+      <rect x="400" y="180" width="40" height="10" fill="#dcaa66"/>
+      <rect x="440" y="180" width="80" height="10" fill="#f4dcae"/>
+      <rect x="520" y="180" width="60" height="10" fill="#dcaa66"/>
+      <rect x="580" y="180" width="70" height="10" fill="#f4dcae"/>
+      <rect x="650" y="180" width="40" height="10" fill="#dcaa66"/>
+      <rect x="690" y="180" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="190" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="190" width="270" height="10" fill="#dcaa66"/>
+      <rect x="340" y="190" width="30" height="10" fill="#f4dcae"/>
+      <rect x="370" y="190" width="10" height="10" fill="#dcaa66"/>
+      <rect x="380" y="190" width="20" height="10" fill="#f4dcae"/>
+      <rect x="400" y="190" width="40" height="10" fill="#dcaa66"/>
+      <rect x="440" y="190" width="60" height="10" fill="#f4dcae"/>
+      <rect x="500" y="190" width="80" height="10" fill="#dcaa66"/>
+      <rect x="580" y="190" width="70" height="10" fill="#f4dcae"/>
+      <rect x="650" y="190" width="40" height="10" fill="#dcaa66"/>
+      <rect x="690" y="190" width="40" height="10" fill="#6c5443"/>
+      <rect x="30" y="200" width="40" height="10" fill="#6c5443"/>
+      <rect x="70" y="200" width="310" height="10" fill="#dcaa66"/>
+      <rect x="380" y="200" width="30" height="10" fill="#f4dcae"/>
+      <rect x="410" y="200" width="40" height="10" fill="#dcaa66"/>
+      <rect x="450" y="200" width="50" height="10" fill="#f4dcae"/>
+      <rect x="500" y="200" width="80" height="10" fill="#dcaa66"/>
+      <rect x="580" y="200" width="60" height="10" fill="#f4dcae"/>
+      <rect x="640" y="200" width="50" height="10" fill="#dcaa66"/>
+      <rect x="690" y="200" width="40" height="10" fill="#6c5443"/>
+    </g>
+    <rect x="30" y="30" width="700" height="180" fill="none" stroke="currentColor" stroke-width="1"/>
+    <rect x="30" y="222" width="12" height="12" fill="#dcaa66"/><text class="s" x="48" y="232">soft sand</text>
+    <rect x="130" y="222" width="12" height="12" fill="#f4dcae"/><text class="s" x="148" y="232">packed sand</text>
+    <rect x="240" y="222" width="12" height="12" fill="#93592f"/><text class="s" x="258" y="232">drum sand</text>
+    <rect x="340" y="222" width="12" height="12" fill="#c4521f"/><text class="s" x="358" y="232">spice</text>
+    <rect x="420" y="222" width="12" height="12" fill="#6c5443"/><text class="s" x="438" y="232">rock</text>
+    <line class="ln" x1="380" y1="244" x2="380" y2="284" marker-end="url(#f4a)"/>
+    <text class="s" x="390" y="268">renderTerrain(): blur, sharpen the edges, paint once per level</text>
+    <image href="level1-terrain.jpg" x="30" y="288" width="700" height="180" preserveAspectRatio="none"/>
+    <rect x="230" y="288" width="320" height="180" fill="none" stroke="var(--accent)" stroke-width="3"/>
+    <text class="ht" x="390" y="490" text-anchor="middle">camera: the 960 px slice the screen shows, copied every frame</text>
+  </svg>
+  <figcaption>The same level twice. The grid is what the game logic reads; the painting below it is what you see. The outlined slice slides right as you walk.</figcaption>
+</figure>
+<p>
+  Turning blocky cells into natural-looking shapes is slow: <code>renderTerrain</code> draws each
+  terrain type as overlapping circles, blurs them, then sharpens the blur's edge back into a crisp
+  outline. Doing that 60 times a second would be far too slow, so it happens once per level, onto
+  a hidden canvas as wide as the whole crossing. Each frame then only copies the screen-sized
+  slice under the camera, which is cheap. Scrolling is nothing more than moving that slice.
+</p>
+<p>
+  Spice gets its own hidden canvas, so a patch you've picked up can be erased from the picture
+  without repainting everything. Its cell in the table becomes soft sand at the same time.
+</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="noise">6. Footsteps, noise and worms</h2>
+<p>
+  This chain is the heart of the game. Every step makes a noise, every worm hears every noise a
+  little, and a worm that has heard enough comes for you.
+</p>
+<figure>
+  <svg viewBox="0 0 780 480" role="img"
+       aria-label="A key press calls tryStep, which computes loudness from terrain, rhythm squared, running and drum sand; vibrate passes it to every worm weakened by distance; interest above 30 makes a worm hunt and eat a player who is off rock; thumpers use the same vibrate call">
+    <defs>
+      <marker id="f5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+      </marker>
+    </defs>
+    <rect class="box" x="340" y="16" width="180" height="56" rx="6"/>
+    <text class="b" x="430" y="38" text-anchor="middle">Planted thumper</text>
+    <text class="s" x="430" y="58" text-anchor="middle">loud 13, every 0.5 s, 22 times</text>
+    <line class="ln" x1="430" y1="72" x2="430" y2="102" marker-end="url(#f5a)"/>
+    <text class="s" x="438" y="92">same call</text>
+
+    <rect class="box" x="16" y="104" width="100" height="70" rx="6"/>
+    <text class="b" x="66" y="134" text-anchor="middle">Key press</text>
+    <text class="s" x="66" y="154" text-anchor="middle">one step</text>
+
+    <rect class="box" x="150" y="104" width="150" height="180" rx="6"/>
+    <text class="m b" x="225" y="128" text-anchor="middle">tryStep()</text>
+    <text class="s" x="225" y="152" text-anchor="middle">loud =</text>
+    <text class="s" x="225" y="170" text-anchor="middle">terrain noise</text>
+    <text class="s" x="225" y="186" text-anchor="middle">(packed 0.8, soft 1.6)</text>
+    <text class="ht b" x="225" y="208" text-anchor="middle">+ 18 × rhythm²</text>
+    <text class="s" x="225" y="228" text-anchor="middle">+ 3 if running</text>
+    <text class="s" x="225" y="246" text-anchor="middle">+ 26 on drum sand</text>
+    <text class="s" x="225" y="270" text-anchor="middle">rock: no sound at all</text>
+
+    <rect class="box" x="340" y="104" width="180" height="90" rx="6"/>
+    <text class="m b" x="430" y="128" text-anchor="middle">vibrate()</text>
+    <text class="s" x="430" y="148" text-anchor="middle">every worm gains</text>
+    <text class="s" x="430" y="165" text-anchor="middle">loud ÷ (1 + (distance / 700)²)</text>
+    <text class="s" x="430" y="182" text-anchor="middle">and turns toward the loudest</text>
+
+    <rect class="box" x="560" y="104" width="200" height="70" rx="6"/>
+    <text class="b" x="660" y="130" text-anchor="middle">worm interest, 0–100</text>
+    <text class="s" x="660" y="152" text-anchor="middle">fades by 5 every second</text>
+
+    <line class="ln" x1="116" y1="139" x2="148" y2="139" marker-end="url(#f5a)"/>
+    <line class="ln" x1="300" y1="139" x2="338" y2="139" marker-end="url(#f5a)"/>
+    <text class="s" x="320" y="131" text-anchor="middle">loud</text>
+    <line class="ln" x1="520" y1="139" x2="558" y2="139" marker-end="url(#f5a)"/>
+
+    <line class="ln" x1="660" y1="174" x2="660" y2="212" marker-end="url(#f5a)"/>
+    <polygon class="box" points="660,214 740,250 660,286 580,250"/>
+    <text class="b" x="660" y="255" text-anchor="middle">interest &gt; 30?</text>
+    <line class="ln" x1="660" y1="286" x2="660" y2="318" marker-end="url(#f5a)"/>
+    <text class="s" x="668" y="306">yes</text>
+    <rect class="box" x="570" y="320" width="180" height="56" rx="6"/>
+    <text class="b" x="660" y="342" text-anchor="middle">hunt</text>
+    <text class="s" x="660" y="362" text-anchor="middle">chase the sound, faster</text>
+    <line class="ln" x1="660" y1="376" x2="660" y2="408" marker-end="url(#f5a)"/>
+    <rect class="hot" x="570" y="410" width="180" height="56" rx="6"/>
+    <text class="b" x="660" y="432" text-anchor="middle">reaches you off rock</text>
+    <text class="s" x="660" y="452" text-anchor="middle">you're eaten</text>
+    <line class="ln" x1="580" y1="250" x2="522" y2="250" marker-end="url(#f5a)"/>
+    <text class="s" x="551" y="242" text-anchor="middle">no</text>
+    <rect class="box" x="340" y="225" width="180" height="50" rx="6"/>
+    <text class="b" x="430" y="246" text-anchor="middle">roam</text>
+    <text class="s" x="430" y="264" text-anchor="middle">wander slowly</text>
+  </svg>
+  <figcaption>The rhythm term dominates: on soft sand a perfectly steady step is about ten times louder than an irregular one. A worm that reaches a thumper instead of you swallows it.</figcaption>
+</figure>
+<p>Step by step:</p>
+<ol>
+  <li>
+    <b><code>tryStep()</code></b> moves you one stride, records the time, and works out how loud
+    the step was. The biggest part is <code>18 × rhythm²</code>, where rhythm is a score from 0 to
+    1 (next section). Squaring it means slightly regular walking costs little, but a steady beat
+    costs a lot.
+  </li>
+  <li>
+    <b><code>vibrate(x, y, loud)</code></b> tells every worm about the sound. Each one gains
+    interest that shrinks with distance: at 700 pixels it hears half as much. Each worm also
+    remembers where the loudest recent sound came from. Later levels make worms more sensitive.
+  </li>
+  <li>
+    <b><code>updateWorm()</code></b> runs on every frame for each worm. Above an interest of 30 it
+    hunts: it heads for the remembered sound, faster the more interested it is, and steers around
+    rock. Otherwise it wanders. Interest fades all the time, so going quiet lets a worm lose you.
+  </li>
+</ol>
+<p>
+  Thumpers call the same <code>vibrate()</code> function. To a worm, a thumper is simply a very
+  loud, perfectly rhythmic footstep somewhere else, which is exactly why it works as a decoy.
+  Meanwhile your water drains steadily, so you can't make every step safe by waiting a long time
+  between them.
+</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="rhythm">7. Measuring rhythm</h2>
+<p>
+  <code>rhythmOf()</code> takes the times of your last ten steps and returns a score from 0
+  (chaotic) to 1 (metronome). It looks at the gaps between steps in two ways:
+</p>
+<ul>
+  <li><b>How much the last six gaps vary.</b> Equal gaps mean a steady beat.</li>
+  <li>
+    <b>Whether gaps repeat two or three steps apart.</b> This catches patterns like
+    short-long-short-long, whose gaps vary a lot but in a predictable way.
+  </li>
+</ul>
+<figure>
+  <svg viewBox="0 0 780 262" role="img"
+       aria-label="Four step patterns on a timeline: steady scores 1.00, short-long 0.85, stop-and-go 0.85, random 0.18; their loudness on soft sand is 19.6, 14.6, 14.6 and 2.2">
+    <text class="s" x="20" y="20">pattern</text>
+    <text class="s" x="150" y="20">step times</text>
+    <text class="s" x="645" y="20" text-anchor="middle">rhythm</text>
+    <text class="s" x="730" y="12" text-anchor="middle">loudness on</text>
+    <text class="s" x="730" y="25" text-anchor="middle">soft sand</text>
+    <text class="b" x="20" y="60">steady</text>
+    <line class="ln faint" x1="150" y1="56" x2="611" y2="56"/>
+    <line x1="150.0" y1="44" x2="150.0" y2="68" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="188.4" y1="44" x2="188.4" y2="68" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="226.8" y1="44" x2="226.8" y2="68" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="265.2" y1="44" x2="265.2" y2="68" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="303.6" y1="44" x2="303.6" y2="68" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="342.0" y1="44" x2="342.0" y2="68" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="380.4" y1="44" x2="380.4" y2="68" stroke="var(--accent)" stroke-width="3"/>
+    <text class="ht b" x="645" y="61" text-anchor="middle">1.00</text>
+    <text class="ht b" x="730" y="61" text-anchor="middle">19.6</text>
+    <text class="b" x="20" y="108">short-long</text>
+    <line class="ln faint" x1="150" y1="104" x2="611" y2="104"/>
+    <line x1="150.0" y1="92" x2="150.0" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="178.8" y1="92" x2="178.8" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="236.4" y1="92" x2="236.4" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="265.2" y1="92" x2="265.2" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="322.8" y1="92" x2="322.8" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="351.6" y1="92" x2="351.6" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="409.2" y1="92" x2="409.2" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="438.0" y1="92" x2="438.0" y2="116" stroke="var(--accent)" stroke-width="3"/>
+    <text class="ht b" x="645" y="109" text-anchor="middle">0.85</text>
+    <text class="ht b" x="730" y="109" text-anchor="middle">14.6</text>
+    <text class="b" x="20" y="156">stop-and-go</text>
+    <line class="ln faint" x1="150" y1="152" x2="611" y2="152"/>
+    <line x1="150.0" y1="140" x2="150.0" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="178.8" y1="140" x2="178.8" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="207.6" y1="140" x2="207.6" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="342.0" y1="140" x2="342.0" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="370.8" y1="140" x2="370.8" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="399.6" y1="140" x2="399.6" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="534.0" y1="140" x2="534.0" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="562.8" y1="140" x2="562.8" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <line x1="591.6" y1="140" x2="591.6" y2="164" stroke="var(--accent)" stroke-width="3"/>
+    <text class="ht b" x="645" y="157" text-anchor="middle">0.85</text>
+    <text class="ht b" x="730" y="157" text-anchor="middle">14.6</text>
+    <text class="b" x="20" y="204">random</text>
+    <line class="ln faint" x1="150" y1="200" x2="611" y2="200"/>
+    <line x1="150.0" y1="188" x2="150.0" y2="212" stroke="currentColor" stroke-width="3"/>
+    <line x1="174.0" y1="188" x2="174.0" y2="212" stroke="currentColor" stroke-width="3"/>
+    <line x1="236.4" y1="188" x2="236.4" y2="212" stroke="currentColor" stroke-width="3"/>
+    <line x1="250.8" y1="188" x2="250.8" y2="212" stroke="currentColor" stroke-width="3"/>
+    <line x1="313.2" y1="188" x2="313.2" y2="212" stroke="currentColor" stroke-width="3"/>
+    <line x1="390.0" y1="188" x2="390.0" y2="212" stroke="currentColor" stroke-width="3"/>
+    <line x1="404.4" y1="188" x2="404.4" y2="212" stroke="currentColor" stroke-width="3"/>
+    <line x1="466.8" y1="188" x2="466.8" y2="212" stroke="currentColor" stroke-width="3"/>
+    <text x="645" y="205" text-anchor="middle">0.18</text>
+    <text x="730" y="205" text-anchor="middle">2.2</text>
+    <line class="ln faint" x1="150" y1="236" x2="611" y2="236"/>
+    <line class="ln faint" x1="150" y1="232" x2="150" y2="240"/>
+    <text class="s" x="150" y="254" text-anchor="middle">0 s</text>
+    <line class="ln faint" x1="246" y1="232" x2="246" y2="240"/>
+    <text class="s" x="246" y="254" text-anchor="middle">1 s</text>
+    <line class="ln faint" x1="342" y1="232" x2="342" y2="240"/>
+    <text class="s" x="342" y="254" text-anchor="middle">2 s</text>
+    <line class="ln faint" x1="438" y1="232" x2="438" y2="240"/>
+    <text class="s" x="438" y="254" text-anchor="middle">3 s</text>
+    <line class="ln faint" x1="534" y1="232" x2="534" y2="240"/>
+    <text class="s" x="534" y="254" text-anchor="middle">4 s</text>
+  </svg>
+  <figcaption>Each tick is a step. Only the bottom pattern counts as irregular; the two in the middle look uneven but repeat, and the detector catches them. These are the same patterns the automated play-tests check.</figcaption>
+</figure>
+<p>
+  If you stop for more than three seconds, the step history is cleared and you start from a clean
+  slate.
+</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="draw">8. Drawing a frame</h2>
+<p>
+  <code>render()</code> works like a painter: it starts from the background and paints each layer
+  over the previous one, so whatever is drawn later appears on top. The world layers are shifted
+  by the camera position so they scroll; the HUD is drawn last, at fixed screen positions.
+</p>
+<figure>
+  <svg viewBox="0 0 780 340" role="img"
+       aria-label="Eleven layers drawn bottom to top: terrain, spice, footprints, ripples, thumpers, wormsign, player, worm's mouth, particles, floating text, and finally the HUD fixed to the screen">
+    <defs><marker id="f7a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <rect class="box" x="220" y="300" width="320" height="24" rx="4"/>
+    <text x="380" y="316" text-anchor="middle">1. terrain, painted once and copied as a slice</text>
+    <rect class="box" x="220" y="272" width="320" height="24" rx="4"/>
+    <text x="380" y="288" text-anchor="middle">2. spice</text>
+    <rect class="box" x="220" y="244" width="320" height="24" rx="4"/>
+    <text x="380" y="260" text-anchor="middle">3. footprints</text>
+    <rect class="box" x="220" y="216" width="320" height="24" rx="4"/>
+    <text x="380" y="232" text-anchor="middle">4. sound ripples</text>
+    <rect class="box" x="220" y="188" width="320" height="24" rx="4"/>
+    <text x="380" y="204" text-anchor="middle">5. thumpers</text>
+    <rect class="box" x="220" y="160" width="320" height="24" rx="4"/>
+    <text x="380" y="176" text-anchor="middle">6. wormsign trails</text>
+    <rect class="box" x="220" y="132" width="320" height="24" rx="4"/>
+    <text x="380" y="148" text-anchor="middle">7. you</text>
+    <rect class="box" x="220" y="104" width="320" height="24" rx="4"/>
+    <text x="380" y="120" text-anchor="middle">8. a surfacing worm's mouth</text>
+    <rect class="box" x="220" y="76" width="320" height="24" rx="4"/>
+    <text x="380" y="92" text-anchor="middle">9. sand particles</text>
+    <rect class="box" x="220" y="48" width="320" height="24" rx="4"/>
+    <text x="380" y="64" text-anchor="middle">10. floating text (+10, BOOM)</text>
+    <rect class="hot" x="220" y="20" width="320" height="24" rx="4"/>
+    <text x="380" y="36" text-anchor="middle">11. HUD: bars, seismograph, minimap</text>
+    <line class="ln" x1="190" y1="324" x2="190" y2="22" marker-end="url(#f7a)"/>
+    <text class="s" x="180" y="318" text-anchor="end">drawn first</text>
+    <text class="s" x="180" y="36" text-anchor="end">drawn last, on top</text>
+    <path class="ln" d="M552,48 h8 V324 h-8"/>
+    <text class="s" x="570" y="190">world: shifted by the camera</text>
+    <path class="lnh" d="M552,20 h8 V44 h-8"/>
+    <text class="ht" x="570" y="36">screen: fixed in place</text>
+  </svg>
+  <figcaption>The order each frame is painted in. The first ten layers move with the camera; the HUD doesn't.</figcaption>
+</figure>
+<p>
+  On high-density screens such as phones and Retina laptops, the canvas is drawn at up to twice
+  its on-screen resolution, so lines and text stay sharp.
+</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="sound">9. Sound from scratch</h2>
+<p>
+  The game ships with no audio files. Instead, <code>Sound</code> uses the browser's
+  <b>Web Audio API</b>, which works like a modular synthesizer: you create sound sources
+  (oscillators, or short buffers of random noise), pass them through filters and volume controls,
+  and connect the end of the chain to the speakers.
+</p>
+<figure>
+  <svg viewBox="0 0 800 400" role="img"
+       aria-label="Audio graph: four continuous chains for wind, drifting sand, worm drone and worm sand hiss feed a master volume and the speakers; setRumble adjusts the two worm volumes every frame; one-shot sounds are built per event and also go through the master volume">
+    <defs>
+      <marker id="f8a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+      </marker>
+    </defs>
+    <text class="s" x="98" y="22" text-anchor="middle">source</text>
+    <text class="s" x="297" y="22" text-anchor="middle">filter</text>
+    <text class="s" x="482" y="22" text-anchor="middle">volume</text>
+
+    <rect class="box" x="16" y="34" width="165" height="40" rx="5"/><text x="98" y="59" text-anchor="middle">white noise</text>
+    <rect class="box" x="210" y="34" width="175" height="40" rx="5"/><text x="297" y="59" text-anchor="middle">bandpass, pitch wanders</text>
+    <rect class="box" x="415" y="34" width="135" height="40" rx="5"/><text x="482" y="59" text-anchor="middle">wind</text>
+
+    <rect class="box" x="16" y="94" width="165" height="40" rx="5"/><text x="98" y="119" text-anchor="middle">sparse sand grains</text>
+    <rect class="box" x="210" y="94" width="175" height="40" rx="5"/><text x="297" y="119" text-anchor="middle">highpass 3.5 kHz</text>
+    <rect class="box" x="415" y="94" width="135" height="40" rx="5"/><text x="482" y="119" text-anchor="middle">drifting sand</text>
+
+    <rect class="box" x="16" y="154" width="165" height="40" rx="5"/><text x="98" y="179" text-anchor="middle">4 low oscillators</text>
+    <rect class="box" x="210" y="154" width="175" height="40" rx="5"/><text x="297" y="179" text-anchor="middle">lowpass 160 Hz</text>
+    <rect class="hot" x="415" y="154" width="135" height="40" rx="5"/><text x="482" y="179" text-anchor="middle">worm drone</text>
+
+    <rect class="box" x="16" y="214" width="165" height="40" rx="5"/><text x="98" y="239" text-anchor="middle">grains, 2.5× speed</text>
+    <rect class="box" x="210" y="214" width="175" height="40" rx="5"/><text x="297" y="239" text-anchor="middle">bandpass 1.6 kHz</text>
+    <rect class="hot" x="415" y="214" width="135" height="40" rx="5"/><text x="482" y="239" text-anchor="middle">worm sand hiss</text>
+
+    <line class="ln" x1="181" y1="54" x2="208" y2="54" marker-end="url(#f8a)"/>
+    <line class="ln" x1="385" y1="54" x2="413" y2="54" marker-end="url(#f8a)"/>
+    <line class="ln" x1="181" y1="114" x2="208" y2="114" marker-end="url(#f8a)"/>
+    <line class="ln" x1="385" y1="114" x2="413" y2="114" marker-end="url(#f8a)"/>
+    <line class="ln" x1="181" y1="174" x2="208" y2="174" marker-end="url(#f8a)"/>
+    <line class="ln" x1="385" y1="174" x2="413" y2="174" marker-end="url(#f8a)"/>
+    <line class="ln" x1="181" y1="234" x2="208" y2="234" marker-end="url(#f8a)"/>
+    <line class="ln" x1="385" y1="234" x2="413" y2="234" marker-end="url(#f8a)"/>
+
+    <rect class="box" x="585" y="150" width="95" height="70" rx="6"/>
+    <text class="b" x="632" y="182" text-anchor="middle">master</text>
+    <text class="s" x="632" y="200" text-anchor="middle">M mutes</text>
+    <rect class="box" x="705" y="162" width="80" height="46" rx="6"/>
+    <text x="745" y="190" text-anchor="middle">speakers</text>
+    <line class="ln" x1="550" y1="54" x2="583" y2="168" marker-end="url(#f8a)"/>
+    <line class="ln" x1="550" y1="114" x2="583" y2="178" marker-end="url(#f8a)"/>
+    <line class="ln" x1="550" y1="174" x2="583" y2="186" marker-end="url(#f8a)"/>
+    <line class="ln" x1="550" y1="234" x2="583" y2="200" marker-end="url(#f8a)"/>
+    <line class="ln" x1="680" y1="185" x2="703" y2="185" marker-end="url(#f8a)"/>
+
+    <rect class="lnh dash" x="407" y="146" width="151" height="116" rx="8"/>
+    <rect class="box" x="400" y="296" width="165" height="46" rx="6"/>
+    <text class="m b" x="482" y="316" text-anchor="middle">setRumble(threat)</text>
+    <text class="s" x="482" y="333" text-anchor="middle">called every frame</text>
+    <line class="lnh" x1="482" y1="296" x2="482" y2="264"/>
+    <polygon class="ht" points="482,263 477,273 487,273"/>
+    <text class="ht" x="472" y="284" text-anchor="end">louder as a hunting worm nears</text>
+
+    <rect class="box" x="16" y="300" width="360" height="62" rx="6"/>
+    <text class="b" x="196" y="322" text-anchor="middle">one-shot sounds</text>
+    <text class="s" x="196" y="340" text-anchor="middle">footstep, boom, thumper, roar, chime</text>
+    <text class="s" x="196" y="355" text-anchor="middle">built fresh for each event, then discarded</text>
+    <path class="ln" d="M196,362 V382 H632 V222" marker-end="url(#f8a)"/>
+  </svg>
+  <figcaption>The four chains at the top start once and run for the whole game. Every footstep, boom and roar is a short chain of its own, built when it's needed.</figcaption>
+</figure>
+<p>
+  The background is always running, but quietly. The wind's pitch drifts every couple of seconds,
+  and <code>setRumble()</code> turns the worm's drone up as a hunting worm gets closer. That
+  rumble is your warning when the worm is still off screen.
+</p>
+<p>
+  The sounds avoid smooth, swelling noise on purpose: in a quiet game it reads as ocean surf,
+  which ruins the desert. Sand is built from granular crackle instead, and wind from narrow,
+  whistling bands.
+</p>
+<p>
+  Browsers don't let a page make sound until you interact with it, so the whole audio system is
+  switched on by <code>Sound.init()</code> on your first key press or tap.
+</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="tuning">10. Where to change the feel</h2>
+<p>
+  Balance lives in a handful of places. Small changes here change the game more than anything
+  else in the file.
+</p>
+<table>
+  <tr><th>To change…</th><th>Look at</th></tr>
+  <tr><td>How far worms hear, when they start hunting, thumper strength</td><td>constants at the top: <code>HEAR_RANGE</code>, <code>HUNT</code>, <code>THUMP_LOUD</code></td></tr>
+  <tr><td>How loud each kind of step is</td><td>the loudness formula in <code>tryStep()</code>, terrain values in <code>TER</code></td></tr>
+  <tr><td>What counts as rhythmic</td><td><code>rhythmOf()</code></td></tr>
+  <tr><td>How fast worms move and lose interest</td><td><code>updateWorm()</code></td></tr>
+  <tr><td>Level size, worm count, water and thumpers per level</td><td><code>buildLevel()</code></td></tr>
+</table>
+<p>
+  After a change, run the automated play-tests described in <code>AGENTS.md</code>. They walk a
+  metronome path that must get eaten and an irregular path that must get across.
+</p>
+<p>
+  Your best score and furthest level are stored in <code>localStorage</code>, the browser's small
+  per-site storage, so they survive closing the tab. The page also exposes its internals as
+  <code>window.__sandwalk</code> so those tests can drive the game and check what happened.
+</p>
+
+<footer>
+  Sandwalk is an unofficial fan project inspired by Frank Herbert's <i>Dune</i> books.
+  <a href="https://github.com/zsiciarz/sandwalk">Source on GitHub</a>, MIT License.
+</footer>
+
+</body>
+</html>
