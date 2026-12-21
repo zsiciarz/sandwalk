@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandwalk</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1a120b; color: #f3e3c3;
+    font-family: Georgia, "Times New Roman", serif; overflow: hidden; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; width: 960px; height: 540px; flex: none; transform-origin: center; }
+  canvas { display: block; width: 960px; height: 540px; border-radius: 6px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.6); touch-action: none; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(26,18,11,.74); text-align: center; border-radius: 6px; }
+  #overlay.hidden { display: none; }
+  .panel { max-width: 640px; padding: 20px 28px; }
+  h1 { font-size: 58px; letter-spacing: .32em; margin: 0 0 4px; font-weight: normal; color: #f0c27a; padding-left: .32em; }
+  h2 { font-size: 34px; letter-spacing: .2em; margin: 0 0 10px; font-weight: normal; color: #f0c27a; }
+  .sub { font-style: italic; color: #d9c29a; margin: 0 0 18px; font-size: 17px; }
+  .rules { text-align: left; font-size: 15px; line-height: 1.5; margin: 0 auto 14px; display: inline-block; }
+  .rules li { margin: 2px 0; }
+  .keys { font-size: 14px; color: #cdb48a; margin-bottom: 16px; line-height: 1.6; }
+  kbd { font-family: inherit; border: 1px solid #8a6a45; border-bottom-width: 2px; border-radius: 4px;
+    padding: 0 6px; background: #2b1d12; color: #f3e3c3; font-size: 13px; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
+  button { font-family: inherit; font-size: 18px; letter-spacing: .15em; background: #c0843f; color: #1a120b;
+    border: none; border-radius: 4px; padding: 10px 26px; cursor: pointer; }
+  button:hover { background: #dc9c52; }
+  .stat { font-size: 18px; margin: 6px 0 16px; }
+  #thumpBtn { position: absolute; right: 14px; bottom: 44px; display: none; font-size: 14px; padding: 10px 14px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="game" width="960" height="540"></canvas>
+    <button id="thumpBtn">THUMPER</button>
+    <div id="overlay"></div>
+  </div>
+</div>
+<script>
+'use strict';
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+const W = 960, H = 540, CELL = 30, ROWS = H / CELL, TAU = Math.PI * 2;
+const SOFT = 0, PACKED = 1, DRUM = 2, SPICE = 3, ROCK = 4;
+const TER = [
+  { name: 'soft sand',   noise: 1.6, stride: 1.0 },
+  { name: 'packed sand', noise: 0.8, stride: 1.12 },
+  { name: 'drum sand',   noise: 1.6, stride: 1.0, boom: 26 },
+  { name: 'spice',       noise: 1.2, stride: 0.55 },
+  { name: 'rock',        noise: 0,   stride: 1.0 },
+];
+const STEP = 22;              // base stride in px
+const HEAR_RANGE = 700;       // distance at which a worm hears half as loud
+const HUNT = 30;              // interest above which a worm hunts
+const THUMP_LOUD = 13;
+const THUMP_PERIOD = 0.5;
+const THUMP_BEATS = 22;
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+function rng(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Rhythm detection: 0 = chaotic, 1 = metronome.
+// Looks at the spread of inter-step intervals (lag 1) and at repeating
+// patterns of length 2 and 3 (e.g. short-long-short-long).
+// ---------------------------------------------------------------------------
+function rhythmOf(times) {
+  const iv = [];
+  for (let i = 1; i < times.length; i++) iv.push(Math.min(2.0, times[i] - times[i - 1]));
+  if (iv.length < 3) return 0;
+  const score = d => clamp(1 - (d - 0.07) / 0.28, 0, 1);
+  const recent = iv.slice(-6);
+  const mean = recent.reduce((a, b) => a + b, 0) / recent.length;
+  const sd = Math.sqrt(recent.reduce((a, b) => a + (b - mean) ** 2, 0) / recent.length);
+  let r = score(sd / mean);
+  const meanAll = iv.reduce((a, b) => a + b, 0) / iv.length;
+  for (const lag of [2, 3]) {
+    const n = iv.length - lag;
+    if (n < 3) continue;
+    let s = 0;
+    for (let i = lag; i < iv.length; i++) s += Math.abs(iv[i] - iv[i - lag]);
+    r = Math.max(r, score(s / n / meanAll) * 0.85);
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// Audio (Web Audio, all synthesized)
+// The desert palette avoids smooth swelling noise (which reads as surf).
+// Sand is built from sparse granular crackle, wind from narrow resonant
+// whistles that wander in pitch, and the worm from low beating tones plus
+// the hiss of displaced grains.
+// ---------------------------------------------------------------------------
+const Sound = {
+  ctx: null, master: null, muted: false, nextWander: 0,
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const c = this.ctx = new AC();
+    this.master = c.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master.connect(c.destination);
+    this.noise = this.grains(1, 0);        // plain white noise
+    this.crunch = this.grains(0.035, 0.7); // dense grains: footsteps
+    this.grit = this.grains(0.003, 0.85);  // sparse grains: drifting sand
+    const loop = (buf, rate = 1) => {
+      const s = c.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate; s.start(); return s;
+    };
+    const filt = (type, f, q) => { const n = c.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q; return n; };
+    const gain = v => { const g = c.createGain(); g.gain.value = v; return g; };
+
+    // Wind: two narrow resonant bands whose pitch drifts (whistling over dune crests)
+    this.windA = filt('bandpass', 1100, 7); this.windB = filt('bandpass', 2300, 16);
+    this.windGain = gain(0.04);
+    loop(this.noise).connect(filt('highpass', 500, 0.7)).connect(this.windA).connect(this.windGain).connect(this.master);
+    loop(this.noise).connect(this.windB).connect(gain(0.014)).connect(this.master);
+    // Drifting sand: sparse high crackle, always faintly present
+    loop(this.grit).connect(filt('highpass', 3500, 0.7)).connect(gain(0.09)).connect(this.master);
+
+    // Worm: low beating drone (audible harmonics, not only sub-bass) ...
+    this.wormTone = gain(0);
+    const lp = filt('lowpass', 160, 1.5);
+    for (const [type, f] of [['sine', 31], ['sawtooth', 62], ['sawtooth', 63.4], ['triangle', 93]]) {
+      const o = c.createOscillator(); o.type = type; o.frequency.value = f; o.start();
+      o.connect(lp);
+    }
+    lp.connect(this.wormTone).connect(this.master);
+    // ... plus the hiss of sand grains sliding over its back
+    this.wormGrit = gain(0);
+    loop(this.grit, 2.5).connect(filt('bandpass', 1600, 0.8)).connect(this.wormGrit).connect(this.master);
+  },
+  grains(p, decay) {
+    const c = this.ctx, len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    let env = 0;
+    for (let i = 0; i < len; i++) {
+      if (Math.random() < p) env = Math.random() ** 1.5;
+      d[i] = env * (Math.random() * 2 - 1);
+      env *= decay;
+    }
+    return buf;
+  },
+  wander() {
+    const c = this.ctx, t = c.currentTime;
+    if (t < this.nextWander) return;
+    this.nextWander = t + 1.2 + Math.random() * 1.8;
+    this.windA.frequency.setTargetAtTime(800 + Math.random() * 900, t, 0.9);
+    this.windB.frequency.setTargetAtTime(1800 + Math.random() * 1400, t, 1.2);
+    this.windGain.gain.setTargetAtTime(0.028 + Math.random() * 0.024, t, 1.0);
+  },
+  setMuted(m) {
+    this.muted = m;
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.05);
+  },
+  // one-shot from a buffer through a filter with a percussive envelope
+  shot(buf, dur, type, freq, q, peak, rate = 1, delay = 0) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime + delay;
+    const src = c.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate;
+    const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random() * 1.5, dur + 0.05);
+  },
+  tone(type, f0, f1, dur, peak, delay = 0, attack = 0.01) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime + delay;
+    const o = c.createOscillator(); o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.master);
+    o.start(t); o.stop(t + dur + 0.05);
+  },
+  step(t, loud) {
+    if (!this.ctx) return;
+    if (t === ROCK) { this.shot(this.crunch, 0.03, 'highpass', 3500, 0.7, 0.6); return; }
+    const freq = t === PACKED ? 3200 : t === SPICE ? 1500 : 2300;
+    this.shot(this.crunch, 0.08, 'bandpass', freq, 1.1, 1.6 + Math.min(1.0, loud * 0.05));
+    this.tone('sine', 150, 90, 0.06, 0.08 + Math.min(0.12, loud * 0.006)); // body weight
+  },
+  // Booming sand is a low, droning hum, not an explosion
+  boom() {
+    for (const f of [78, 80.5, 117]) this.tone('sawtooth', f, f * 0.92, 1.5, 0.09, 0, 0.06);
+    this.tone('sine', 39, 36, 1.4, 0.45, 0, 0.05);
+    this.shot(this.crunch, 0.1, 'bandpass', 2000, 1, 0.5);
+  },
+  thump(vol) {
+    if (!this.ctx) return;
+    this.tone('sine', 120, 45, 0.16, 0.5 * vol);
+    this.tone('square', 1900, 1700, 0.025, 0.04 * vol);
+    this.shot(this.crunch, 0.05, 'bandpass', 2500, 1, 0.3 * vol);
+  },
+  spice() { this.tone('sine', 880, 1320, 0.14, 0.06); },
+  // Worm surfacing: grinding sand cascade + low growl, no smooth noise wash
+  roar(vol = 1) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource(); src.buffer = this.grit; src.playbackRate.value = 4;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.9;
+    f.frequency.setValueAtTime(700, t);
+    f.frequency.exponentialRampToValueAtTime(2600, t + 0.5);
+    f.frequency.exponentialRampToValueAtTime(500, t + 2.6);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.85 * vol, t + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.8);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, 0, 0.75); // 3 s of buffer at 4x rate
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 7;
+    lp.frequency.setValueAtTime(90, t);
+    lp.frequency.exponentialRampToValueAtTime(420, t + 0.6);
+    lp.frequency.exponentialRampToValueAtTime(80, t + 2.4);
+    const lg = c.createGain();
+    lg.gain.setValueAtTime(0.0001, t);
+    lg.gain.exponentialRampToValueAtTime(0.35 * vol, t + 0.3);
+    lg.gain.exponentialRampToValueAtTime(0.0001, t + 2.5);
+    lp.connect(lg).connect(this.master);
+    for (const fr of [41, 55, 61.7]) {
+      const o = c.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(fr, t); o.frequency.exponentialRampToValueAtTime(fr * 0.7, t + 2.5);
+      o.connect(lp); o.start(t); o.stop(t + 2.6);
+    }
+    this.tone('sine', 34, 26, 2.4, 0.5 * vol, 0, 0.2);
+  },
+  chime() { [523, 659, 784, 1047].forEach((f, i) => this.tone('sine', f, f, 0.6, 0.08, i * 0.12)); },
+  setRumble(v) {
+    if (!this.ctx) return;
+    this.wander();
+    const t = this.ctx.currentTime;
+    this.wormTone.gain.setTargetAtTime(v * 0.13, t, 0.25);
+    this.wormGrit.gain.setTargetAtTime(v * 0.35, t, 0.25);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Canvas setup
+// ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const stage = document.getElementById('stage');
+const overlay = document.getElementById('overlay');
+const thumpBtn = document.getElementById('thumpBtn');
+const dpr = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = W * dpr; canvas.height = H * dpr;
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H) * 0.97;
+  stage.style.transform = `scale(${s})`;
+}
+addEventListener('resize', fit); fit();
+if (matchMedia('(pointer: coarse)').matches) thumpBtn.style.display = 'block';
+
+// ---------------------------------------------------------------------------
+// Level generation
+// ---------------------------------------------------------------------------
+function buildLevel(n) {
+  const seed = 1000 + n * 7919;
+  const R = rng(seed);
+  const cols = Math.min(200, Math.round((2100 + 700 * (n - 1)) / CELL));
+  const width = cols * CELL;
+  const grid = new Uint8Array(cols * ROWS);
+  const set = (cx, cy, t, force) => {
+    if (cx < 0 || cy < 0 || cx >= cols || cy >= ROWS) return;
+    const i = cy * cols + cx;
+    if (!force && grid[i] === ROCK) return;
+    grid[i] = t;
+  };
+  const blob = (cx, cy, r, t, force) => {
+    for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++)
+      for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
+        const d = Math.hypot(x - cx, y - cy) / r + (R() - 0.5) * 0.45;
+        if (d < 1) set(x, y, t, force);
+      }
+  };
+  const s0 = 6, s1 = cols - 6, span = s1 - s0;
+  for (let i = 0; i < cols / 6; i++) blob(s0 + R() * span, R() * ROWS, 1.5 + R() * 3, PACKED);
+  const drumN = Math.round(cols / 30 * (1 + 0.35 * (n - 1)));
+  for (let i = 0; i < drumN; i++) blob(s0 + 2 + R() * (span - 4), R() * ROWS, 1 + R() * 2.2, DRUM);
+  const spiceN = Math.round(cols / 14);
+  for (let i = 0; i < spiceN; i++) blob(s0 + R() * span, R() * ROWS, 0.8 + R() * 1.8, SPICE);
+  const midRocks = Math.min(4, 1 + Math.floor(n / 2));
+  for (let i = 0; i < midRocks; i++) {
+    const cx = s0 + span * (i + 1) / (midRocks + 1) + (R() - 0.5) * 6;
+    const cy = 2 + R() * (ROWS - 4);
+    blob(cx, cy, 1.8 + R() * 1.6, ROCK, true);
+    if (R() < 0.6) blob(cx + (R() - 0.5) * 4, cy + (R() - 0.5) * 4, 1.1 + R(), ROCK, true);
+  }
+  for (let y = 0; y < ROWS; y++) {
+    const e1 = 3 + Math.round(Math.sin(y * 0.9 + R()) * 0.8 + R());
+    for (let x = 0; x < e1; x++) set(x, y, ROCK, true);
+    const e2 = cols - 4 - Math.round(Math.sin(y * 0.7 + R()) * 0.8 + R());
+    for (let x = e2; x < cols; x++) set(x, y, ROCK, true);
+  }
+  // Water budget: enough for the crossing at a calm pace, tightening with level.
+  const stepsNeeded = (width - 10 * CELL) / STEP;
+  const slack = Math.max(1.5, 2.1 - 0.08 * (n - 1));
+  const lv = {
+    n, seed, cols, width, grid,
+    worms: n < 3 ? 1 : n < 5 ? 2 : 3,
+    sens: 1 + 0.12 * (n - 1),
+    drain: 100 / (stepsNeeded / 1.8 * slack),
+    thumpers: Math.min(4, 2 + Math.floor((n - 1) / 2)),
+  };
+  lv.rockCols = [];
+  for (let x = 0; x < cols; x++) {
+    let k = 0;
+    for (let y = 0; y < ROWS; y++) if (grid[y * cols + x] === ROCK) k++;
+    lv.rockCols.push(k / ROWS);
+  }
+  renderTerrain(lv);
+  return lv;
+}
+
+function cellAt(x, y) {
+  const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+  if (cx < 0 || cy < 0 || cx >= LV.cols || cy >= ROWS) return ROCK;
+  return LV.grid[cy * LV.cols + cx];
+}
+
+// ---------------------------------------------------------------------------
+// Terrain pre-rendering
+// ---------------------------------------------------------------------------
+function renderTerrain(lv) {
+  const R = rng(lv.seed + 17);
+  const mk = () => { const c = document.createElement('canvas'); c.width = lv.width; c.height = H; return c; };
+  const c = mk(), g = c.getContext('2d');
+  const tmp = mk(), tg = tmp.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#dcaa66'); grad.addColorStop(1, '#cd9454');
+  g.fillStyle = grad; g.fillRect(0, 0, lv.width, H);
+  for (let i = 0; i < lv.width / 50; i++) {
+    const x = R() * lv.width, y = R() * H, r = 60 + R() * 170;
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, R() < 0.5 ? 'rgba(248,212,150,0.25)' : 'rgba(150,90,40,0.16)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  g.lineWidth = 1.2;
+  for (let y = -30; y < H + 30; y += 8) {
+    const ph = R() * 10, amp = 3 + R() * 5, fr = 0.006 + R() * 0.006;
+    const line = (off, style) => {
+      g.beginPath();
+      for (let x = 0; x <= lv.width; x += 8) {
+        const yy = y + off + Math.sin(x * fr + ph) * amp + Math.sin(x * 0.031 + ph * 2) * 1.5;
+        x === 0 ? g.moveTo(x, yy) : g.lineTo(x, yy);
+      }
+      g.strokeStyle = style; g.stroke();
+    };
+    line(0, 'rgba(130,78,35,0.15)');
+    line(1.6, 'rgba(255,236,196,0.15)');
+  }
+  const each = (type, fn) => {
+    for (let cy = 0; cy < ROWS; cy++)
+      for (let cx = 0; cx < lv.cols; cx++)
+        if (lv.grid[cy * lv.cols + cx] === type) fn(cx * CELL + CELL / 2, cy * CELL + CELL / 2);
+  };
+  // Draw blobs opaque on a scratch layer, blur them and re-threshold the alpha
+  // (a "metaball" pass) so cell clusters become smooth organic shapes, then
+  // composite with alpha so overlaps stay even.
+  const tmp2 = mk(), tg2 = tmp2.getContext('2d');
+  const layer = (type, color, alpha, rad, ox = 0, oy = 0, target = g, soft = 0) => {
+    tg.clearRect(0, 0, lv.width, H);
+    tg.fillStyle = '#000';
+    each(type, (x, y) => {
+      tg.beginPath();
+      tg.arc(x + ox + (R() - 0.5) * 6, y + oy + (R() - 0.5) * 6, CELL * rad, 0, TAU);
+      tg.fill();
+    });
+    tg2.clearRect(0, 0, lv.width, H);
+    tg2.filter = 'blur(9px)'; tg2.drawImage(tmp, 0, 0); tg2.filter = 'none';
+    const img = tg2.getImageData(0, 0, lv.width, H), d = img.data;
+    const [cr, cg, cb] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      d[i] = cr; d[i + 1] = cg; d[i + 2] = cb;
+      d[i + 3] = a < 110 ? 0 : a > 146 ? 255 : (a - 110) * 7;
+    }
+    tg2.putImageData(img, 0, 0);
+    target.globalAlpha = alpha;
+    if (soft) target.filter = `blur(${soft}px)`;
+    target.drawImage(tmp2, 0, 0);
+    target.filter = 'none'; target.globalAlpha = 1;
+  };
+  layer(PACKED, '#f4dcae', 0.45, 0.72, 0, 0, g, 5);
+  layer(DRUM, '#93592f', 0.34, 0.74, 0, 0, g, 2);
+  each(DRUM, (x, y) => {
+    if (R() < 0.35) {
+      g.strokeStyle = 'rgba(85,45,20,0.28)'; g.lineWidth = 1;
+      for (let k = 1; k <= 3; k++) { g.beginPath(); g.arc(x, y, k * 5 + R() * 3, 0, TAU); g.stroke(); }
+    }
+  });
+  layer(ROCK, '#a5703f', 0.35, 1.05, 0, 0, g, 6);
+  layer(ROCK, '#2e1c10', 0.45, 0.8, 5, 6, g, 4);
+  layer(ROCK, '#6c5443', 1, 0.78);
+  layer(ROCK, '#8c745e', 0.8, 0.5, -3, -4, g, 3);
+  each(ROCK, (x, y) => {
+    if (R() < 0.4) {
+      g.strokeStyle = 'rgba(40,25,15,0.45)'; g.lineWidth = 1.2;
+      g.beginPath(); g.moveTo(x + (R() - 0.5) * 20, y + (R() - 0.5) * 20);
+      g.lineTo(x + (R() - 0.5) * 20, y + (R() - 0.5) * 20); g.stroke();
+    }
+    g.fillStyle = 'rgba(190,170,145,0.5)';
+    for (let k = 0; k < 2; k++) g.fillRect(x + (R() - 0.5) * 24, y + (R() - 0.5) * 24, 2, 2);
+  });
+  lv.terrain = c;
+  // Spice lives on its own layer so collected patches can be erased.
+  const sc = mk(), sg = sc.getContext('2d');
+  layer(SPICE, '#c4521f', 0.42, 0.7, 0, 0, sg, 2);
+  each(SPICE, (x, y) => {
+    for (let k = 0; k < 7; k++) {
+      sg.fillStyle = R() < 0.5 ? '#a63c14' : '#e8873c';
+      sg.beginPath(); sg.arc(x + (R() - 0.5) * 26, y + (R() - 0.5) * 26, 1 + R() * 1.6, 0, TAU); sg.fill();
+    }
+  });
+  lv.spice = sc; lv.spiceCtx = sg;
+}
+
+// ---------------------------------------------------------------------------
+// Game state
+// ---------------------------------------------------------------------------
+const game = {
+  state: 'title', time: 0, score: 0, levelStartScore: 0, shake: 0, deathT: 0, cause: null,
+  best: +(localStorage.getItem('sandwalk.best') || 0),
+  bestLevel: +(localStorage.getItem('sandwalk.bestLevel') || 1),
+};
+let LV, player, worms, thumpers, footprints, rings, particles, floaters, seismo, camX = 0;
+
+function startLevel(n, state = 'intro') {
+  LV = buildLevel(n);
+  game.time = 0; game.shake = 0; game.deathT = 0; game.cause = null;
+  game.levelStartScore = game.score;
+  player = {
+    x: CELL * 1.6, y: H / 2, facing: 0, side: 1, lastStep: -10, stepAnim: 0,
+    water: 100, thumpers: LV.thumpers, spice: 0, rhythm: 0, rhythmDisp: 0, times: [], dead: false,
+  };
+  const R = rng(LV.seed + 99);
+  worms = [];
+  for (let i = 0; i < LV.worms; i++) {
+    let x, y, tries = 0;
+    do {
+      x = LV.width * (0.4 + 0.5 * R()); y = 40 + R() * (H - 80); tries++;
+    } while ((cellAt(x, y) === ROCK || Math.hypot(x - player.x, y - player.y) < 900) && tries < 200);
+    worms.push({ x, y, heading: R() * TAU, interest: 0, target: null, tStrength: 0,
+      trail: [], surface: null, blocked: false });
+  }
+  thumpers = []; footprints = []; rings = []; particles = []; floaters = []; seismo = [];
+  camX = 0;
+  game.state = state;
+  showOverlay();
+}
+
+const FLAVOR = [
+  'The first crossing. The sand is patient.',
+  'Drum sand ahead. Mind where you place your feet.',
+  'Two of them hunt this stretch of the bled.',
+  'The water is thinner here. Keep moving.',
+  'Deep desert. They hear everything.',
+];
+
+// ---------------------------------------------------------------------------
+// Overlay screens
+// ---------------------------------------------------------------------------
+function legend() {
+  return `<ul class="rules">
+    <li><b>Steady footsteps call the worm.</b> Break your rhythm: ta… ta-ta… … ta.</li>
+    <li>Repeating patterns count as rhythm too. Be truly irregular.</li>
+    <li><span class="sw" style="background:#93592f"></span>Drum sand booms at any pace.
+        <span class="sw" style="background:#efd3a0;margin-left:10px"></span>Packed sand is quieter.</li>
+    <li><span class="sw" style="background:#c4521f"></span>Spice slows you down but is worth points.</li>
+    <li><span class="sw" style="background:#6c5443"></span>Rock is safe: worms cannot cross it.</li>
+    <li>Your water runs out. Reach the far rocks before it does.</li>
+  </ul>`;
+}
+function keys() {
+  return `<div class="keys"><kbd>←↑↓→</kbd> / <kbd>WASD</kbd> one press = one step (holding does nothing)
+    &nbsp; <kbd>Space</kbd> plant thumper<br><kbd>P</kbd> pause &nbsp; <kbd>R</kbd> restart level &nbsp; <kbd>M</kbd> mute
+    &nbsp;·&nbsp; touch: tap where to step</div>`;
+}
+function showOverlay() {
+  const s = game.state;
+  let html = '';
+  if (s === 'title') {
+    html = `<h1>SANDWALK</h1>
+      <p class="sub">Cross the open sand to the far rocks. Something beneath the dunes listens for rhythm.</p>
+      ${legend()}${keys()}
+      <button data-act="go">BEGIN</button>
+      ${game.best ? `<div class="keys" style="margin-top:12px">Best score ${game.best} · reached level ${game.bestLevel}</div>` : ''}`;
+  } else if (s === 'intro') {
+    html = `<h2>LEVEL ${LV.n}</h2>
+      <p class="sub">${FLAVOR[Math.min(LV.n - 1, FLAVOR.length - 1)]}</p>
+      <div class="stat">${LV.worms} worm${LV.worms > 1 ? 's' : ''} · ${LV.thumpers} thumpers · ${Math.round(LV.width / 100) / 10} km of sand</div>
+      <button data-act="go">WALK</button>`;
+  } else if (s === 'paused') {
+    html = `<h2>PAUSED</h2>${legend()}${keys()}<button data-act="go">RESUME</button>`;
+  } else if (s === 'dead') {
+    html = `<h2>${game.cause === 'worm' ? 'THE DESERT TOOK YOU' : 'YOUR WATER RAN OUT'}</h2>
+      <p class="sub">${game.cause === 'worm'
+        ? 'It heard the rhythm of your steps.'
+        : 'The sand keeps what it is given.'}</p>
+      <div class="stat">Score ${game.levelStartScore} · Level ${LV.n}</div>
+      <button data-act="go">TRY AGAIN</button>`;
+  } else if (s === 'won') {
+    html = `<h2>SAFE ON THE ROCK</h2>
+      <p class="sub">You crossed level ${LV.n}.</p>
+      <div class="stat">Spice ${player.spice} · Water left ${Math.round(player.water)}% · Score ${game.score}</div>
+      <button data-act="go">NEXT CROSSING</button>`;
+  }
+  overlay.innerHTML = `<div class="panel">${html}</div>`;
+  overlay.classList.toggle('hidden', !html);
+}
+function advance() {
+  Sound.init();
+  const s = game.state;
+  if (s === 'title') { game.score = 0; startLevel(1); }
+  else if (s === 'intro' || s === 'paused') { game.state = 'play'; showOverlay(); }
+  else if (s === 'dead') { game.score = game.levelStartScore; startLevel(LV.n, 'play'); }
+  else if (s === 'won') startLevel(LV.n + 1);
+}
+overlay.addEventListener('click', e => { if (e.target.closest('[data-act]')) advance(); });
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+function vibrate(x, y, loud, thumper = null) {
+  for (const w of worms) {
+    if (w.surface) continue;
+    const d = Math.hypot(w.x - x, w.y - y);
+    const p = loud * LV.sens / (1 + (d / HEAR_RANGE) ** 2);
+    w.interest = Math.min(100, w.interest + p);
+    if (p >= w.tStrength * 0.6) {
+      w.target = { x, y, thumper };
+      w.tStrength = Math.max(p, w.tStrength * 0.8);
+    }
+  }
+}
+
+function tryStep(dx, dy) {
+  if (game.state !== 'play') return;
+  const len = Math.hypot(dx, dy);
+  if (!len) return;
+  dx /= len; dy /= len;
+  const now = game.time;
+  if (now - player.lastStep < 0.09) return;
+  const stride = STEP * TER[cellAt(player.x, player.y)].stride;
+  player.x = clamp(player.x + dx * stride, 8, LV.width - 8);
+  player.y = clamp(player.y + dy * stride, 8, H - 8);
+  player.facing = Math.atan2(dy, dx);
+  player.side *= -1;
+  player.stepAnim = 1;
+  if (now - player.lastStep > 3) player.times.length = 0;
+  player.times.push(now);
+  if (player.times.length > 10) player.times.shift();
+  const prev = player.lastStep;
+  player.lastStep = now;
+  const r = player.rhythm = rhythmOf(player.times);
+  const t = cellAt(player.x, player.y);
+  const running = now - prev < 0.2 ? 3 : 0;
+  let loud = t === ROCK ? 0 : TER[t].noise + 18 * r * r + running;
+  if (t !== ROCK) {
+    footprints.push({ x: player.x - Math.sin(player.facing) * 4 * player.side,
+      y: player.y + Math.cos(player.facing) * 4 * player.side, a: player.facing, t: now });
+    if (footprints.length > 400) footprints.shift();
+  }
+  if (t === DRUM) {
+    loud += TER[DRUM].boom;
+    Sound.boom();
+    game.shake = Math.max(game.shake, 5);
+    floaters.push({ x: player.x, y: player.y - 18, text: 'BOOM', t: 0, color: '#7a2c10' });
+    rings.push({ x: player.x, y: player.y, max: 160, t: 0, dur: 1.2, a: 0.6 });
+  } else {
+    Sound.step(t, loud);
+  }
+  if (t === SPICE) {
+    const cx = Math.floor(player.x / CELL), cy = Math.floor(player.y / CELL);
+    LV.grid[cy * LV.cols + cx] = SOFT;
+    const sg = LV.spiceCtx;
+    sg.globalCompositeOperation = 'destination-out';
+    sg.beginPath(); sg.arc(cx * CELL + CELL / 2, cy * CELL + CELL / 2, CELL * 0.8, 0, TAU); sg.fill();
+    sg.globalCompositeOperation = 'source-over';
+    player.spice++; game.score += 10;
+    Sound.spice();
+    floaters.push({ x: player.x, y: player.y - 16, text: '+10', t: 0, color: '#8a2e0c' });
+  }
+  if (loud > 0) {
+    vibrate(player.x, player.y, loud);
+    rings.push({ x: player.x, y: player.y, max: 8 + loud * 4, t: 0, dur: 0.5 + loud * 0.02,
+      a: 0.12 + Math.min(0.4, loud * 0.025) });
+  }
+  seismo.push({ t: now, loud, r, kind: t === DRUM ? 'boom' : 'step' });
+  if (t === ROCK && player.x > LV.width - 7 * CELL) winLevel();
+}
+
+function plantThumper() {
+  if (game.state !== 'play') return;
+  if (player.thumpers <= 0) { floaters.push({ x: player.x, y: player.y - 18, text: 'no thumpers left', t: 0, color: '#3a2414' }); return; }
+  if (cellAt(player.x, player.y) === ROCK) { floaters.push({ x: player.x, y: player.y - 18, text: 'needs sand', t: 0, color: '#3a2414' }); return; }
+  player.thumpers--;
+  thumpers.push({ x: player.x, y: player.y, timer: 0.3, beats: THUMP_BEATS, hop: 0, spent: 0 });
+  floaters.push({ x: player.x, y: player.y - 18, text: 'thumper planted', t: 0, color: '#3a2414' });
+}
+
+function burst(x, y, n, speed) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU, v = speed * (0.3 + Math.random());
+    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.8 + Math.random() * 0.9, t: 0,
+      c: ['#e3b77a', '#c98f52', '#f2d29c', '#9a6436'][i % 4], s: 1.5 + Math.random() * 2.5 });
+  }
+}
+
+function surfaceWorm(w, x, y, dur) {
+  w.surface = { x, y, t: 0, dur };
+  w.x = x; w.y = y; w.target = null; w.tStrength = 0; w.trail.length = 0;
+  burst(x, y, 90, 260);
+  game.shake = Math.max(game.shake, 16);
+}
+
+function killPlayer(w) {
+  game.state = 'dying'; game.cause = 'worm'; game.deathT = 0;
+  player.dead = true;
+  surfaceWorm(w, player.x, player.y, 99);
+  Sound.roar(1);
+}
+
+function winLevel() {
+  game.state = 'won';
+  game.score += 50 * LV.n + Math.round(player.water);
+  saveBest(LV.n + 1);
+  Sound.chime();
+  showOverlay();
+}
+function saveBest(level) {
+  if (game.score > game.best) { game.best = game.score; localStorage.setItem('sandwalk.best', game.best); }
+  if (level > game.bestLevel) { game.bestLevel = level; localStorage.setItem('sandwalk.bestLevel', level); }
+}
+
+// ---------------------------------------------------------------------------
+// Update
+// ---------------------------------------------------------------------------
+function updateWorm(w, dt) {
+  if (w.surface) {
+    w.surface.t += dt;
+    if (w.surface.t > w.surface.dur) w.surface = null;
+    return;
+  }
+  const hunting = w.interest > HUNT && w.target;
+  let speed, dx, dy;
+  if (hunting) {
+    const tx = w.target.x - w.x, ty = w.target.y - w.y, d = Math.hypot(tx, ty);
+    if (d < 14) {
+      const th = w.target.thumper;
+      if (th && thumpers.includes(th)) {
+        thumpers.splice(thumpers.indexOf(th), 1);
+        surfaceWorm(w, th.x, th.y, 2.4);
+        w.interest = 8;
+        Sound.roar(clamp(1 - dist(th, player) / 900, 0.25, 1));
+        floaters.push({ x: th.x, y: th.y - 60, text: 'it took the thumper', t: 0, color: '#3a2414' });
+      } else {
+        w.target = null; w.tStrength = 0;
+      }
+      return;
+    }
+    speed = 70 + 170 * clamp((w.interest - HUNT) / 70, 0, 1);
+    dx = tx / d; dy = ty / d;
+    w.heading = Math.atan2(dy, dx);
+  } else {
+    w.heading += (Math.random() - 0.5) * 2.4 * dt;
+    speed = w.interest > HUNT ? 45 : 22;
+    dx = Math.cos(w.heading); dy = Math.sin(w.heading);
+  }
+  const look = hunting ? Math.min(20, Math.hypot(w.target.x - w.x, w.target.y - w.y)) : 20;
+  const free = (ax, ay) => {
+    const x = w.x + ax * speed * dt, y = w.y + ay * speed * dt;
+    // look a little ahead so the worm turns before touching rock
+    return y >= 12 && y <= H - 12 && cellAt(x, y) !== ROCK && cellAt(w.x + ax * look, w.y + ay * look) !== ROCK;
+  };
+  let ok = free(dx, dy);
+  if (!ok && hunting) {
+    // slide around rock: try turning progressively further, preferring the last detour side
+    const base = Math.atan2(dy, dx);
+    w.detour = w.detour || 1;
+    for (const off of [0.4, 0.8, 1.2, 1.6, 2.0]) {
+      for (const sgn of [w.detour, -w.detour]) {
+        const a = base + off * sgn;
+        if (free(Math.cos(a), Math.sin(a))) { dx = Math.cos(a); dy = Math.sin(a); w.detour = sgn; ok = true; break; }
+      }
+      if (ok) break;
+    }
+  }
+  if (!ok) {
+    if (!hunting) w.heading += Math.PI * (0.5 + Math.random() * 0.5);
+    w.blocked = true;
+  } else {
+    const nx = w.x + dx * speed * dt, ny = w.y + dy * speed * dt;
+    w.x = nx; w.y = ny; w.blocked = false;
+    const lt = w.trail[w.trail.length - 1];
+    if (!lt || Math.hypot(lt.x - nx, lt.y - ny) > 10) {
+      w.trail.push({ x: nx, y: ny });
+      if (w.trail.length > 26) w.trail.shift();
+    }
+  }
+  w.interest = Math.max(0, w.interest - (w.blocked && hunting ? 14 : 5) * dt);
+  w.tStrength = Math.max(0, w.tStrength - 6 * dt);
+  if (game.state === 'play' && w.interest > HUNT && dist(w, player) < 40 && cellAt(player.x, player.y) !== ROCK)
+    killPlayer(w);
+}
+
+function update(dt) {
+  const active = game.state === 'play' || game.state === 'dying';
+  if (active) {
+    game.time += dt;
+    if (game.state === 'play') {
+      player.water -= LV.drain * dt;
+      if (player.water <= 0) {
+        player.water = 0; player.dead = true;
+        game.state = 'dying'; game.cause = 'thirst'; game.deathT = 0;
+      }
+    } else {
+      game.deathT += dt;
+      if (game.deathT > (game.cause === 'worm' ? 2.3 : 1.4)) {
+        game.state = 'dead'; saveBest(LV.n); showOverlay();
+      }
+    }
+    for (const th of thumpers) {
+      th.hop = Math.max(0, th.hop - dt * 6);
+      if (th.beats > 0) {
+        th.timer -= dt;
+        if (th.timer <= 0) {
+          th.timer += THUMP_PERIOD; th.beats--; th.hop = 1;
+          vibrate(th.x, th.y, THUMP_LOUD, th);
+          rings.push({ x: th.x, y: th.y, max: 90, t: 0, dur: 0.7, a: 0.45 });
+          seismo.push({ t: game.time, loud: THUMP_LOUD, r: 1, kind: 'thumper' });
+          Sound.thump(clamp(1 - dist(th, player) / 1200, 0.15, 1));
+        }
+      } else th.spent += dt;
+    }
+    thumpers = thumpers.filter(th => th.spent < 4);
+    for (const w of worms) updateWorm(w, dt);
+  }
+  player.stepAnim = Math.max(0, player.stepAnim - dt * 6);
+  const target = game.time - player.lastStep < 1.5 ? player.rhythm : 0;
+  player.rhythmDisp = lerp(player.rhythmDisp, target, Math.min(1, dt * 6));
+  for (const r of rings) r.t += dt;
+  rings = rings.filter(r => r.t < r.dur);
+  for (const p of particles) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.93; p.vy *= 0.93; }
+  particles = particles.filter(p => p.t < p.life);
+  for (const f of floaters) f.t += dt;
+  floaters = floaters.filter(f => f.t < 1.6);
+  seismo = seismo.filter(s => game.time - s.t < 6);
+  game.shake = Math.max(0, game.shake - dt * 20);
+
+  // rumble & shake from hunting worms near the player
+  let threat = 0;
+  for (const w of worms) {
+    if (w.surface) continue;
+    const near = clamp(1 - dist(w, player) / 700, 0, 1);
+    threat = Math.max(threat, near * clamp((w.interest - 15) / 60, 0, 1));
+  }
+  game.threat = threat;
+  if (Sound.ctx) Sound.setRumble(active ? threat * 1.1 : 0);
+  if (game.state === 'play' && threat > 0.5) game.shake = Math.max(game.shake, (threat - 0.5) * 6);
+
+  const want = clamp(player.x - W * 0.38, 0, LV.width - W);
+  camX = game.state === 'title' ? lerp(camX, Math.min(LV.width - W, 40 + game.titleT * 12), 0.05) : lerp(camX, want, Math.min(1, dt * 5));
+}
+
+// ---------------------------------------------------------------------------
+// Render
+// ---------------------------------------------------------------------------
+function ellipse(x, y, rx, ry, rot, fill) {
+  ctx.fillStyle = fill; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, TAU); ctx.fill();
+}
+
+function drawWormsign(w) {
+  if (w.surface) return;
+  const vis = clamp((w.interest - 15) / 45, 0, 1);
+  const near = clamp(1 - dist(w, player) / 260, 0, 1) * 0.25;
+  const v = Math.max(vis, near);
+  if (v < 0.02) return;
+  const n = w.trail.length;
+  for (let i = 0; i < n; i++) {
+    const p = w.trail[i], k = (i + 1) / n;
+    const q = w.trail[Math.min(n - 1, i + 1)];
+    const rot = Math.atan2(q.y - p.y, q.x - p.x);
+    ellipse(p.x, p.y + 2, 10 + 16 * k, 7 + 9 * k, rot, `rgba(110,62,28,${v * k * 0.35})`);
+    ellipse(p.x - 1, p.y - 2, 8 + 12 * k, 4 + 6 * k, rot, `rgba(252,226,178,${v * k * 0.4})`);
+  }
+  for (let k = 0; k < 3; k++) {
+    const ph = (game.time * 1.4 + k / 3) % 1;
+    ctx.strokeStyle = `rgba(110,60,25,${v * (1 - ph) * 0.55})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(w.x, w.y, 16 + ph * 44, 0, TAU); ctx.stroke();
+  }
+  const g = ctx.createRadialGradient(w.x - 4, w.y - 4, 2, w.x, w.y, 26);
+  g.addColorStop(0, `rgba(255,232,190,${v * 0.8})`);
+  g.addColorStop(1, 'rgba(255,232,190,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w.x, w.y, 26, 0, TAU); ctx.fill();
+}
+
+function drawMaw(s) {
+  const t = s.t, rise = 0.45, sink = 0.6;
+  let p = t < rise ? 1 - (1 - t / rise) ** 3 : 1;
+  if (s.dur < 50 && t > s.dur - sink) p = Math.max(0, (s.dur - t) / sink);
+  if (p <= 0) return;
+  const R = 80 * p;
+  ctx.save(); ctx.translate(s.x, s.y);
+  const mound = ctx.createRadialGradient(0, 0, R * 0.9, 0, 0, R * 1.7);
+  mound.addColorStop(0, 'rgba(160,105,55,0.9)'); mound.addColorStop(1, 'rgba(160,105,55,0)');
+  ctx.fillStyle = mound; ctx.beginPath(); ctx.arc(0, 0, R * 1.7, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#7a5a3e'; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(45,28,14,0.55)'; ctx.lineWidth = 2;
+  for (const k of [0.97, 0.9]) { ctx.beginPath(); ctx.arc(0, 0, R * k, 0, TAU); ctx.stroke(); }
+  const m = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 0.82);
+  m.addColorStop(0, '#000'); m.addColorStop(0.55, '#260c05'); m.addColorStop(1, '#6e2c15');
+  ctx.fillStyle = m; ctx.beginPath(); ctx.arc(0, 0, R * 0.82, 0, TAU); ctx.fill();
+  const rings = [[0.82, 0.18, 42, '#efe4c8'], [0.62, 0.14, 34, '#d6c7a4'], [0.44, 0.1, 26, '#b9a985']];
+  rings.forEach(([r, l, n, col], idx) => {
+    ctx.fillStyle = col;
+    const spin = game.time * 0.25 * (idx % 2 ? 1 : -1);
+    for (let i = 0; i < n; i++) {
+      const a = i / n * TAU + spin, w = TAU / n * 0.42;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a - w) * R * r, Math.sin(a - w) * R * r);
+      ctx.lineTo(Math.cos(a + w) * R * r, Math.sin(a + w) * R * r);
+      ctx.lineTo(Math.cos(a) * R * (r - l), Math.sin(a) * R * (r - l));
+      ctx.fill();
+    }
+  });
+  ctx.restore();
+}
+
+function drawPlayer() {
+  if (player.dead && game.cause === 'worm') return;
+  const { x, y } = player;
+  ctx.save(); ctx.translate(x, y);
+  ellipse(3, 4, 11, 8, 0, 'rgba(60,35,15,0.35)');
+  ctx.rotate(player.facing);
+  if (player.dead) ctx.globalAlpha = clamp(1 - game.deathT / 1.4, 0.2, 1);
+  if (player.stepAnim > 0) ellipse(7 * player.stepAnim, 5 * player.side, 3.5, 2.2, 0, '#2c2016');
+  ellipse(0, 0, 7.5, 10.5, 0, '#5a4430');
+  ellipse(-1, 0, 6, 9, 0, '#6d543b');
+  ctx.fillStyle = '#2e241a'; ctx.beginPath(); ctx.arc(1.5, 0, 5.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#7ec3e6';
+  ctx.beginPath(); ctx.arc(5, -1.8, 1.1, 0, TAU); ctx.arc(5, 1.8, 1.1, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawThumper(th) {
+  const lift = th.hop * 4;
+  ellipse(th.x + 2, th.y + 3, 6, 4, 0, 'rgba(40,25,10,0.35)');
+  ctx.fillStyle = th.beats > 0 ? '#3f3a36' : '#5a524b';
+  ctx.beginPath(); ctx.arc(th.x, th.y - lift, 5, 0, TAU); ctx.fill();
+  ctx.fillStyle = th.beats > 0 ? '#b9b3a8' : '#7d766d';
+  ctx.beginPath(); ctx.arc(th.x - 1, th.y - 1 - lift, 2.3, 0, TAU); ctx.fill();
+}
+
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sh = game.shake;
+  const ox = (Math.random() - 0.5) * sh, oy = (Math.random() - 0.5) * sh;
+  const cx = Math.round(camX);
+  ctx.drawImage(LV.terrain, cx * 1, 0, W, H, ox, oy, W, H);
+  ctx.drawImage(LV.spice, cx, 0, W, H, ox, oy, W, H);
+  ctx.save(); ctx.translate(-cx + ox, oy);
+
+  for (const f of footprints) {
+    const a = clamp(1 - (game.time - f.t) / 25, 0, 1) * 0.45;
+    if (a > 0) ellipse(f.x, f.y, 3.2, 2, f.a, `rgba(100,58,25,${a})`);
+  }
+  for (const r of rings) {
+    const k = r.t / r.dur;
+    ctx.strokeStyle = `rgba(95,52,20,${r.a * (1 - k)})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(r.x, r.y, 4 + r.max * k, 0, TAU); ctx.stroke();
+  }
+  for (const th of thumpers) drawThumper(th);
+  for (const w of worms) drawWormsign(w);
+  drawPlayer();
+  for (const w of worms) if (w.surface) drawMaw(w.surface);
+  for (const p of particles) {
+    ctx.globalAlpha = clamp(1 - p.t / p.life, 0, 1);
+    ctx.fillStyle = p.c; ctx.fillRect(p.x, p.y, p.s, p.s);
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center'; ctx.font = 'italic 14px Georgia, serif';
+  for (const f of floaters) {
+    ctx.globalAlpha = clamp(1.6 - f.t, 0, 1);
+    ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y - f.t * 18);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  if (game.state !== 'title') drawHUD();
+}
+
+function bar(x, y, w, h, v, col, back = 'rgba(255,240,210,0.15)') {
+  ctx.fillStyle = back; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = col; ctx.fillRect(x, y, w * clamp(v, 0, 1), h);
+}
+
+function drawHUD() {
+  ctx.fillStyle = 'rgba(22,13,6,0.6)'; ctx.fillRect(0, 0, W, 34);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.font = '13px Georgia, serif'; ctx.fillStyle = '#f0d7a8';
+  ctx.fillText(`LEVEL ${LV.n}`, 14, 17);
+  ctx.fillText('WATER', 96, 17);
+  const low = player.water < 25 && Math.floor(game.time * 3) % 2 === 0;
+  bar(150, 12, 140, 10, player.water / 100, low ? '#e0563a' : '#78b9d8');
+  ctx.fillStyle = '#f0d7a8';
+  ctx.fillText('THUMPERS', 312, 17);
+  const dotX = 312 + ctx.measureText('THUMPERS').width + 12; // fonts differ in width between browsers
+  for (let i = 0; i < LV.thumpers; i++) {
+    ctx.fillStyle = i < player.thumpers ? '#d8cfc0' : 'rgba(216,207,192,0.2)';
+    ctx.beginPath(); ctx.arc(dotX + i * 14, 17, 4.5, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = '#f0d7a8';
+  ctx.fillText(`SPICE ${player.spice}`, 480, 17);
+  ctx.fillText(`SCORE ${game.score}`, 572, 17);
+  let worst = 0;
+  for (const w of worms) worst = Math.max(worst, w.surface ? 100 : w.interest);
+  const hunting = worst > HUNT;
+  ctx.fillStyle = hunting ? '#ff7350' : '#f0d7a8';
+  ctx.fillText(hunting ? 'HUNTING' : 'WORMSIGN', 690, 17);
+  bar(778, 12, 166, 10, worst / 100, hunting ? '#e0452a' : '#d9a45a');
+  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(778 + 166 * HUNT / 100, 9, 1.5, 16);
+
+  // Seismograph
+  const sx = 14, sy = H - 64, sw = 320, shh = 50;
+  ctx.fillStyle = 'rgba(22,13,6,0.6)'; ctx.fillRect(sx, sy, sw + 150, shh);
+  ctx.strokeStyle = 'rgba(240,215,168,0.25)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(sx + 6, sy + 30); ctx.lineTo(sx + sw - 6, sy + 30); ctx.stroke();
+  ctx.font = '10px Georgia, serif'; ctx.fillStyle = 'rgba(240,215,168,0.7)';
+  ctx.fillText('SEISMOGRAPH · last 5 s', sx + 8, sy + 10);
+  for (const s of seismo) {
+    const age = game.time - s.t;
+    if (age > 5) continue;
+    const x = sx + sw - 8 - age / 5 * (sw - 16);
+    const h = Math.min(18, 2 + s.loud * 0.9);
+    ctx.fillStyle = s.kind === 'thumper' ? 'rgba(170,190,210,0.8)' : s.kind === 'boom' ? '#ff4a2a'
+      : s.r < 0.35 ? '#ecd39f' : s.r < 0.7 ? '#f0a050' : '#ff4a2a';
+    ctx.fillRect(x - 1.5, sy + 30 - h, 3, h * 2 > 36 ? 36 : h * 2);
+  }
+  const rx = sx + sw + 10, rd = player.rhythmDisp;
+  ctx.font = '10px Georgia, serif'; ctx.fillStyle = 'rgba(240,215,168,0.7)';
+  ctx.fillText('YOUR RHYTHM', rx, sy + 10);
+  bar(rx, sy + 22, 126, 9, rd, rd < 0.35 ? '#ecd39f' : rd < 0.7 ? '#f0a050' : '#ff4a2a');
+  ctx.font = 'italic 12px Georgia, serif';
+  ctx.fillStyle = rd < 0.35 ? '#ecd39f' : rd < 0.7 ? '#f0a050' : '#ff6a4a';
+  ctx.fillText(rd < 0.35 ? 'irregular — good' : rd < 0.7 ? 'falling into step…' : 'RHYTHMIC!', rx, sy + 41);
+
+  // Minimap
+  const mx = W - 334, my = H - 30, mw = 320, mh = 14;
+  ctx.fillStyle = 'rgba(22,13,6,0.6)'; ctx.fillRect(mx - 6, my - 18, mw + 12, mh + 24);
+  ctx.fillStyle = 'rgba(240,215,168,0.7)'; ctx.font = '10px Georgia, serif';
+  ctx.fillText('CROSSING', mx, my - 9);
+  ctx.fillStyle = '#c7914f'; ctx.fillRect(mx, my, mw, mh);
+  const k = mw / LV.width;
+  ctx.fillStyle = '#6c5443';
+  LV.rockCols.forEach((f, i) => { if (f > 0.05) ctx.fillRect(mx + i * CELL * k, my + mh * (1 - f), CELL * k + 0.5, mh * f); });
+  ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(mx + camX * k, my, W * k, mh);
+  for (const w of worms) {
+    if (w.interest > 20 || w.surface) {
+      ctx.fillStyle = '#e0452a'; ctx.beginPath(); ctx.arc(mx + w.x * k, my + w.y / H * mh, 3, 0, TAU); ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#7ec3e6'; ctx.beginPath(); ctx.arc(mx + player.x * k, my + player.y / H * mh, 3, 0, TAU); ctx.fill();
+
+  // Offscreen hunting worm arrows
+  for (const w of worms) {
+    if (w.surface || w.interest <= HUNT) continue;
+    const sxw = w.x - camX;
+    if (sxw >= 0 && sxw <= W) continue;
+    const left = sxw < 0, ax = left ? 12 : W - 12, ay = clamp(w.y, 50, H - 80);
+    ctx.fillStyle = `rgba(224,69,42,${0.5 + 0.5 * Math.sin(game.time * 8)})`;
+    ctx.beginPath();
+    ctx.moveTo(ax + (left ? -6 : 6), ay); ctx.lineTo(ax + (left ? 8 : -8), ay - 9); ctx.lineTo(ax + (left ? 8 : -8), ay + 9);
+    ctx.fill();
+  }
+  if (game.state === 'dying' && game.cause === 'thirst') {
+    ctx.fillStyle = `rgba(250,240,220,${clamp(game.deathT / 1.4, 0, 0.6)})`; ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+const DIRS = {
+  ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1],
+  ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0],
+};
+const held = new Set();
+addEventListener('keydown', e => {
+  if (DIRS[e.code] || e.code === 'Space') e.preventDefault();
+  if (e.repeat) return;
+  Sound.init();
+  if (e.code === 'KeyM') { Sound.setMuted(!Sound.muted); return; }
+  const s = game.state;
+  if (s === 'play') {
+    if (DIRS[e.code]) {
+      held.add(e.code);
+      let dx = 0, dy = 0;
+      for (const c of held) { dx += DIRS[c][0]; dy += DIRS[c][1]; }
+      if (!dx && !dy) [dx, dy] = DIRS[e.code];
+      tryStep(dx, dy);
+    } else if (e.code === 'Space' || e.code === 'KeyT') plantThumper();
+    else if (e.code === 'KeyP' || e.code === 'Escape') { game.state = 'paused'; showOverlay(); }
+    else if (e.code === 'KeyR') { game.score = game.levelStartScore; startLevel(LV.n, 'play'); }
+  } else if (s === 'paused' && (e.code === 'KeyP' || e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space')) {
+    advance();
+  } else if (s !== 'dying' && (e.code === 'Enter' || e.code === 'Space')) {
+    advance();
+  }
+});
+addEventListener('keyup', e => held.delete(e.code));
+addEventListener('blur', () => { held.clear(); if (game.state === 'play') { game.state = 'paused'; showOverlay(); } });
+canvas.addEventListener('pointerdown', e => {
+  Sound.init();
+  if (game.state !== 'play') return;
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * W + camX, y = (e.clientY - r.top) / r.height * H;
+  tryStep(x - player.x, y - player.y);
+});
+thumpBtn.addEventListener('pointerdown', e => { e.preventDefault(); plantThumper(); });
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+game.titleT = 0;
+startLevel(1, 'title');
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (game.state === 'title') game.titleT += dt;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Debug/test hook
+window.__sandwalk = { game, rhythmOf, get LV() { return LV; }, get player() { return player; }, get worms() { return worms; }, tryStep, plantThumper, advance };
+</script>
+</body>
+</html>

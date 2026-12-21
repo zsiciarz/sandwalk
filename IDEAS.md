@@ -1,0 +1,85 @@
+# Dune-inspired browser game ideas
+
+Most of these ideas rely on one piece of code that measures how rhythmic the
+player's input is. It keeps the times between the last few key presses and
+computes how much they vary (standard deviation divided by the mean). If the
+gaps are nearly equal, the steps are rhythmic and the worm notices. To catch
+players who repeat a pattern like short-long-short-long, it also compares the
+gaps with shifted copies of themselves (lags 2 and 3), so a repeated pattern
+counts as a rhythm too. The Web Audio API gives sound, and a canvas draws the
+game. No libraries are needed.
+
+---
+
+## 1. Sandwalk (stealth crossing) — prototype in `sandwalk/`
+
+**The core idea:** Cross open desert from one rock outcrop to the next before a
+worm reaches you.
+
+- Each key press is one step. Rhythmic steps are loud; irregular steps are
+  quiet. A worm's **attention** grows with what it hears and fades over time.
+- When a worm is hunting, **wormsign** appears: a moving ridge in the sand
+  heading toward you. When it reaches you, it surfaces.
+- Terrain changes the rules:
+  - **Packed sand** is quieter and a little faster.
+  - **Drum sand** booms loudly at any pace.
+  - **Spice patches** slow you down but score points.
+  - **Rock** is safe: worms can't cross it.
+- **Thumpers** are a limited item. Plant one to pull the worm away.
+- **Water** (stillsuit reserve) works as a timer, so you can't just tiptoe
+  forever.
+- **Why it's fun:** Nobody is good at being random. The game turns that into
+  the challenge.
+
+## 2. Fear Is the Mind-Killer (psychological twist on #1)
+
+Same stealth crossing, but the **audio works against you**. A heartbeat and a
+drone pulse with a steady beat, and people tend to fall into step with what
+they hear. As the worm gets closer, the heartbeat speeds up and the pull gets
+stronger. Holding a key to **calm your mind** silences the beat, but you can't
+move while doing it. Short, a bit evil, and easy to build on top of #1.
+
+## 3. Call the Maker (rhythm game, then riding)
+
+The opposite of #1: here you *want* the worm to come.
+
+1. **Summon:** Plant a thumper and keep its beat going, timing presses to the
+   pulse like a rhythm game. The longer and more accurate your rhythm, the
+   **bigger the worm**: more points, more danger.
+2. **Mount:** As the worm passes, there's a narrow window to place the **maker
+   hooks**. Too early and you fall. Too late and you're swallowed.
+3. **Ride:** Pull the hooks left or right to steer, opening the worm's segments
+   so it stays on the surface. Keep it heading for a destination before it
+   tires or dives.
+
+Three short phases give a full arc, and the score from phase 1 changes how
+hard phase 3 is.
+
+## 4. Harvester Spotter (management / defense)
+
+You watch over a spice-harvesting crew. Harvesters make a constant rhythmic
+noise, so they always draw worms. You scan the dunes for wormsign, **plant
+thumpers as decoys** to buy time, and call the carrier aircraft to airlift each
+harvester before the worm arrives. Pulling out early is safe but loses spice.
+Waiting earns more but you risk the whole crew. Plays like a tower-defense
+game, with the rhythm code reused for the AI.
+
+## 5. Worm vs. Walker (two players, one keyboard)
+
+One player crosses the desert using the step controls from #1. The other is
+the **worm**, sees only a "seismic" view of vibrations, and must guess where
+the walker is. The walker can plant decoy thumpers or deliberately walk in
+rhythm to bluff. Good local multiplayer, and the shared code is still the same
+rhythm detector.
+
+---
+
+## Recommendation
+
+Start with **#1 Sandwalk**, built so #2 and #3 can be added later. The rhythm
+detector, worm attention model, worm behaviour and thumper are shared by all
+three, so one solid core supports a whole set of game modes.
+
+If the game is ever shared publicly, use mechanics and themes inspired by the
+books with original names and art. Avoid names, logos and art from the films or
+the existing Dune games.
