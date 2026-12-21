@@ -11,7 +11,19 @@ game. No libraries are needed.
 
 ---
 
-## 1. Sandwalk (stealth crossing) — prototype in `sandwalk/`
+## Status
+
+| # | Idea | State |
+|---|---|---|
+| 1 | Sandwalk | **Built and playable** at <https://zsiciarz.github.io/sandwalk/> (source in `sandwalk/`) |
+| 2 | Fear Is the Mind-Killer | Not started; next candidate, reuses Sandwalk's core |
+| 3 | Call the Maker | Not started; reuses the rhythm detector and thumper |
+| 4 | Harvester Spotter | Not started |
+| 5 | Worm vs. Walker | Not started |
+
+---
+
+## 1. Sandwalk (stealth crossing) — built, see `sandwalk/`
 
 **The core idea:** Cross open desert from one rock outcrop to the next before a
 worm reaches you.
@@ -30,6 +42,22 @@ worm reaches you.
   forever.
 - **Why it's fun:** Nobody is good at being random. The game turns that into
   the challenge.
+
+**What the built game adds to this plan:**
+
+- Endless numbered levels, generated from a fixed seed per level (a retry
+  gives the same map). Each level is longer, with more drum sand, more worms
+  (one, then two, then three) and less spare water.
+- Running (steps less than 0.2 s apart) is louder.
+- A worm that reaches a thumper swallows it.
+- HUD: water, thumpers, spice and score, a wormsign bar with the hunt
+  threshold marked, a seismograph of the last 5 s of steps, a rhythm meter,
+  a crossing minimap, and arrows pointing to hunting worms off screen.
+- Touch controls (tap where to step, on-screen thumper button), pause, mute
+  and level restart. The best score and furthest level are saved in the
+  browser.
+- All sound is synthesized: granular sand and footsteps, drifting wind,
+  the drum-sand boom, the thumper and the worm's rumble and roar.
 
 ## 2. Fear Is the Mind-Killer (psychological twist on #1)
 
@@ -74,12 +102,15 @@ rhythm detector.
 
 ---
 
-## Recommendation
+## Next steps
 
-Start with **#1 Sandwalk**, built so #2 and #3 can be added later. The rhythm
-detector, worm attention model, worm behaviour and thumper are shared by all
-three, so one solid core supports a whole set of game modes.
+**#1 Sandwalk** is done and was built so #2 and #3 can be added on top of it.
+The rhythm detector (`rhythmOf`), the worm attention model (`vibrate`), worm
+behaviour (`updateWorm`) and the thumper are the shared core. **#2** is the
+smallest step from here: the same crossing with a new audio layer and a
+"calm" key. **#3** reuses the rhythm detector and thumper but needs new
+mounting and riding phases.
 
-If the game is ever shared publicly, use mechanics and themes inspired by the
-books with original names and art. Avoid names, logos and art from the films or
-the existing Dune games.
+The games are public, so keep to mechanics and themes inspired by the books,
+with original names and art. Avoid names, logos and art from the films or the
+existing Dune games.
