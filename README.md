@@ -1,5 +1,7 @@
 # Sandwalk
 
+**[Play it in your browser](https://zsiciarz.github.io/sandwalk/)**
+
 A small browser game inspired by Frank Herbert's *Dune*. You cross open desert on foot, from
 one rock outcrop to the next, while something under the sand listens. Steady footsteps call a
 sandworm. To survive, you have to walk without a rhythm, and that's harder than it sounds.
