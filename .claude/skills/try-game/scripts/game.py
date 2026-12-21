@@ -13,6 +13,7 @@ from playwright.sync_api import Page, sync_playwright  # type: ignore[import-not
 
 REPO = Path(__file__).resolve().parents[4]
 DEFAULT_PAGE = REPO / "sandwalk" / "index.html"
+MAKER_PAGE = REPO / "callmaker" / "index.html"
 
 # Snapshot of the game for assertions and logs.
 STATE_JS = """(() => {
@@ -38,8 +39,13 @@ AVOID_DRUM_JS = """(() => {
 
 
 @contextlib.contextmanager
-def open_page(page_path: Path = DEFAULT_PAGE, size: tuple[int, int] = (1000, 580)) -> Iterator[tuple[Page, list[str]]]:
-    """Open the page; yields (page, errors). errors collects page errors and console errors."""
+def open_page(
+    page_path: Path = DEFAULT_PAGE, size: tuple[int, int] = (1000, 580), hook: str = "__sandwalk"
+) -> Iterator[tuple[Page, list[str]]]:
+    """Open the page; yields (page, errors). errors collects page errors and console errors.
+
+    hook is the page's test hook global to wait for: __sandwalk, or __callmaker for Call the Maker.
+    """
     errors: list[str] = []
     with sync_playwright() as p:
         browser = p.firefox.launch(firefox_user_prefs={"media.autoplay.default": 0})
@@ -47,7 +53,7 @@ def open_page(page_path: Path = DEFAULT_PAGE, size: tuple[int, int] = (1000, 580
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.on("console", lambda m: errors.append(f"console: {m.text}") if m.type == "error" else None)
         page.goto(Path(page_path).resolve().as_uri())
-        page.wait_for_function("window.__sandwalk !== undefined")
+        page.wait_for_function(f"window.{hook} !== undefined")
         page.wait_for_timeout(300)
         try:
             yield page, errors

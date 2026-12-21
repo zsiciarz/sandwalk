@@ -1,6 +1,6 @@
 ---
 name: try-game
-description: Play-test the Dune browser games (sandwalk/index.html) in headless Firefox with Playwright. Takes screenshots, runs scripted walks (a metronome walk that must get eaten, an irregular walk that must win), checks the rhythm detector and measures sound levels. Use after any change to a game page, to reproduce a gameplay or sound bug, to check balance or difficulty, or whenever asked to run, test, try, screenshot or "check it still works", even if the request doesn't mention a browser.
+description: Play-test the Dune browser games (sandwalk/index.html, callmaker/index.html) in headless Firefox with Playwright. Takes screenshots, runs scripted walks (a metronome walk that must get eaten, an irregular walk that must win), plays Call the Maker end to end with in-page bots (summon, hooks, ride), checks the rhythm detector and measures sound levels. Use after any change to a game page, to reproduce a gameplay or sound bug, to check balance or difficulty, or whenever asked to run, test, try, screenshot or "check it still works", even if the request doesn't mention a browser.
 ---
 
 # Play-test a game in headless Firefox
@@ -36,6 +36,30 @@ before:
 - HUD labels overlapping their gauges, because fonts are wider in Firefox than in Chromium
 - terrain looking like piles of circles instead of smooth shapes
 
+## 1b. Call the Maker smoke test
+
+```sh
+uvx --with playwright==1.64.0 python .claude/skills/try-game/scripts/maker_smoke.py SCRATCH/shots
+```
+
+The bots run inside the page (`setInterval`), not through Playwright key presses, because a
+strike or a hook is judged within tens of milliseconds. Same output format as `smoke.py`.
+
+| Scenario | What it checks | Expected |
+|---|---|---|
+| `title` | Screenshot of the title (a surfaced worm idles behind it) | — |
+| `ride` | Strikes on every pulse, hooks as the rim arrives, autopilot steers round rock | ancient or great maker, hooks perfect, level won |
+| `young` | Smallest worm (no call), hooked and steered the same way | level still won: a weak call costs points, not the level |
+| `early` | Hooks set as soon as the worm surfaces | `fell` |
+| `late` | Hooks never set | `swallowed` |
+| `sloppy` | Strikes up to 130 ms off the pulse (not in the default run) | a worm still comes, smaller than an ancient maker |
+
+`ride` and `young` play in real time (about a minute each). Add `--level N` to check a
+later level's balance. `early` and `late` skip the slow part of the summon by placing a
+hungry worm nearby. The page's hook is `window.__callmaker` (`game`, `LV`, `player`, `worm`,
+`thumper`, `strike`, `setHooks`, `preciseTime`, `beatTime`, `botHooks`, `startLevel`, …), and
+`open_page(..., hook="__callmaker")` waits for it.
+
 ## 2. Sound levels
 
 You can't listen to the audio, so measure it. The script renders each effect offline and
@@ -45,7 +69,9 @@ prints its peak sample and the RMS of its loudest 50 ms window:
 uvx --with playwright==1.64.0 python .claude/skills/try-game/scripts/audio_levels.py
 ```
 
-It flags clipping (peak ≥ 0.99) and footsteps that don't stand out from the ambient bed
+It measures Sandwalk's page. Call the Maker shares those sounds and adds `tick`, `hookSet`,
+`pull`, `crash` and the riding `rush` layer (`Sound.setRumble(v, rush)`); measure them with a
+throwaway script built on the same `RENDER_JS` approach. It flags clipping (peak ≥ 0.99) and footsteps that don't stand out from the ambient bed
 (loudness ratio < 2). Footstep numbers vary a little between runs because the sand grains
 are random. Levels when the mix was last balanced (loudest-50 ms RMS):
 

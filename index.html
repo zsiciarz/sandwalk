@@ -2,17 +2,47 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Sandwalk</title>
-<meta http-equiv="refresh" content="0; url=sandwalk/index.html">
-<link rel="canonical" href="sandwalk/index.html">
-<script>location.replace('sandwalk/index.html');</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandwalk: games from the deep desert</title>
 <style>
-  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-    background: #1a120b; color: #f3e3c3; font-family: Georgia, "Times New Roman", serif; }
-  a { color: #f0c27a; }
+  html, body { margin: 0; min-height: 100%; background: #1a120b; color: #f3e3c3;
+    font-family: Georgia, "Times New Roman", serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px; text-align: center; }
+  h1 { font-size: 44px; letter-spacing: .28em; margin: 0 0 6px; font-weight: normal; color: #f0c27a; padding-left: .28em; }
+  .sub { font-style: italic; color: #d9c29a; margin: 0 0 36px; font-size: 17px; }
+  .games { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; text-align: left; }
+  a.game { display: block; padding: 22px 24px; border-radius: 6px; background: #2b1d12; color: inherit;
+    text-decoration: none; border: 1px solid #5a4430; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+  a.game:hover { border-color: #c0843f; background: #34231a; }
+  a.game h2 { margin: 0 0 8px; font-weight: normal; letter-spacing: .16em; color: #f0c27a; font-size: 24px; }
+  a.game p { margin: 0 0 14px; line-height: 1.5; font-size: 15px; }
+  .play { display: inline-block; font-size: 15px; letter-spacing: .15em; background: #c0843f; color: #1a120b;
+    border-radius: 4px; padding: 6px 18px; }
+  footer { margin-top: 40px; font-size: 13px; color: #a8916c; line-height: 1.6; }
+  footer a { color: #f0c27a; }
 </style>
 </head>
 <body>
-<p>Walking out to the sand… <a href="sandwalk/index.html">Play Sandwalk</a></p>
+<main>
+  <h1>SANDWALK</h1>
+  <p class="sub">Small browser games from the deep desert. Something under the sand is listening.</p>
+  <div class="games">
+    <a class="game" href="sandwalk/index.html">
+      <h2>SANDWALK</h2>
+      <p>Cross the open sand from rock to rock. Steady footsteps call a worm, so walk without a rhythm,
+        which is harder than it sounds.</p>
+      <span class="play">PLAY</span>
+    </a>
+    <a class="game" href="callmaker/index.html">
+      <h2>CALL THE MAKER</h2>
+      <p>Strike a thumper on the pulse to call a worm, set your hooks as its mouth reaches you,
+        then ride it to the far rocks.</p>
+      <span class="play">PLAY</span>
+    </a>
+  </div>
+  <footer>All sound is generated in the browser, so play with sound on.<br>
+    An unofficial fan project inspired by Frank Herbert’s <i>Dune</i> books.
+    <a href="https://github.com/zsiciarz/sandwalk">Source</a></footer>
+</main>
 </body>
 </html>

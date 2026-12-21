@@ -16,8 +16,8 @@ game. No libraries are needed.
 | # | Idea | State |
 |---|---|---|
 | 1 | Sandwalk | **Built and playable** at <https://zsiciarz.github.io/sandwalk/> (source in `sandwalk/`) |
-| 2 | Fear Is the Mind-Killer | Not started; next candidate, reuses Sandwalk's core |
-| 3 | Call the Maker | Not started; reuses the rhythm detector and thumper |
+| 2 | Fear Is the Mind-Killer | Not started; reuses Sandwalk's core |
+| 3 | Call the Maker | **Prototype playable** at <https://zsiciarz.github.io/sandwalk/callmaker/> (source in `callmaker/`) |
 | 4 | Harvester Spotter | Not started |
 | 5 | Worm vs. Walker | Not started |
 
@@ -67,7 +67,7 @@ they hear. As the worm gets closer, the heartbeat speeds up and the pull gets
 stronger. Holding a key to **calm your mind** silences the beat, but you can't
 move while doing it. Short, a bit evil, and easy to build on top of #1.
 
-## 3. Call the Maker (rhythm game, then riding)
+## 3. Call the Maker (rhythm game, then riding) — prototype, see `callmaker/`
 
 The opposite of #1: here you *want* the worm to come.
 
@@ -82,6 +82,22 @@ The opposite of #1: here you *want* the worm to come.
 
 Three short phases give a full arc, and the score from phase 1 changes how
 hard phase 3 is.
+
+**How the prototype plays it:**
+
+- **Summon:** the thumper's spring clicks a pulse (louder on the first of every
+  four), a ring closes on the thumper and a pulse track scrolls at the bottom.
+  Each Space press is a strike, judged perfect / good / off the pulse.
+  `rhythmOf` over the strike times multiplies both how loud the strike is to
+  the worm and how much it adds to a CALL meter. Missed pulses drain it. CALL
+  sets the worm's size: young maker, maker, great maker or ancient maker.
+- **Mount:** the worm surfaces with its mouth open and a ring closes on you.
+  The hook window narrows as the worm gets bigger.
+- **Ride:** ← / → pull one hook (turns it, and opens the seams on that side),
+  ↑ pulls both (straight and faster). With no hook pulled it dives; any pulled
+  hook tires it. Rock can't be crossed, and hitting it costs stamina. Bigger
+  worms are faster and tire more slowly, but they turn wider and dive sooner.
+  Spice the head passes over scores.
 
 ## 4. Harvester Spotter (management / defense)
 
@@ -104,12 +120,13 @@ rhythm detector.
 
 ## Next steps
 
-**#1 Sandwalk** is done and was built so #2 and #3 can be added on top of it.
-The rhythm detector (`rhythmOf`), the worm attention model (`vibrate`), worm
-behaviour (`updateWorm`) and the thumper are the shared core. **#2** is the
-smallest step from here: the same crossing with a new audio layer and a
-"calm" key. **#3** reuses the rhythm detector and thumper but needs new
-mounting and riding phases.
+**#1 Sandwalk** is done and **#3 Call the Maker** has a playable prototype.
+#3 copies Sandwalk's rhythm detector (`rhythmOf`), worm hearing (`vibrate`),
+hunting movement, terrain and sound palette, and adds a detailed segmented
+worm body that later games can reuse. **#2** is the smallest step from here:
+the same crossing as #1 with a new audio layer and a "calm" key. Next for #3:
+playtest the hook window and ride balance with people, and decide whether
+more than one worm should answer a long call.
 
 The games are public, so keep to mechanics and themes inspired by the books,
 with original names and art. Avoid names, logos and art from the films or the
