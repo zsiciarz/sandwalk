@@ -217,7 +217,7 @@ const Sound = {
   roar(vol = 1) {
     const c = this.ctx; if (!c) return;
     const t = c.currentTime;
-    const src = c.createBufferSource(); src.buffer = this.grit; src.playbackRate.value = 4;
+    const src = c.createBufferSource(); src.buffer = this.grit; src.loop = true; src.playbackRate.value = 4;
     const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.9;
     f.frequency.setValueAtTime(700, t);
     f.frequency.exponentialRampToValueAtTime(2600, t + 0.5);
@@ -227,7 +227,7 @@ const Sound = {
     g.gain.exponentialRampToValueAtTime(0.85 * vol, t + 0.25);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 2.8);
     src.connect(f).connect(g).connect(this.master);
-    src.start(t, 0, 0.75); // 3 s of buffer at 4x rate
+    src.start(t); src.stop(t + 2.85);
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 7;
     lp.frequency.setValueAtTime(90, t);
     lp.frequency.exponentialRampToValueAtTime(420, t + 0.6);
